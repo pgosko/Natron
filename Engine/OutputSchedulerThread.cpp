@@ -2054,6 +2054,8 @@ DefaultScheduler::DefaultScheduler(RenderEngine* engine,
 
 DefaultScheduler::~DefaultScheduler()
 {
+    // Stop before ~GenericSchedulerThread(): the running thread still calls this class's virtuals (#2754)
+    stopThreadBeforeDestruction();
 }
 
 class DefaultRenderFrameRunnable
@@ -2627,6 +2629,8 @@ ViewerDisplayScheduler::ViewerDisplayScheduler(RenderEngine* engine,
 
 ViewerDisplayScheduler::~ViewerDisplayScheduler()
 {
+    // Stop before ~GenericSchedulerThread(): the running thread still calls this class's virtuals (#2754)
+    stopThreadBeforeDestruction();
 }
 
 /**
@@ -3596,10 +3600,10 @@ ViewerCurrentFrameRequestScheduler::ViewerCurrentFrameRequestScheduler(ViewerIns
 
 ViewerCurrentFrameRequestScheduler::~ViewerCurrentFrameRequestScheduler()
 {
+    // Stop this scheduler before ~GenericSchedulerThread() (#2754)
+    stopThreadBeforeDestruction();
     // Should've been stopped before anyway
-    if (_imp->backupThread.quitThread(false)) {
-        _imp->backupThread.waitForThreadToQuit_enforce_blocking();
-    }
+    _imp->backupThread.stopThreadBeforeDestruction();
 }
 
 GenericSchedulerThread::TaskQueueBehaviorEnum
@@ -3948,6 +3952,8 @@ ViewerCurrentFrameRequestRendererBackup::ViewerCurrentFrameRequestRendererBackup
 
 ViewerCurrentFrameRequestRendererBackup::~ViewerCurrentFrameRequestRendererBackup()
 {
+    // Stop before ~GenericSchedulerThread(): the running thread still calls this class's virtuals (#2754)
+    stopThreadBeforeDestruction();
 }
 
 GenericSchedulerThread::ThreadStateEnum
