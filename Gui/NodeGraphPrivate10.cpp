@@ -59,6 +59,13 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                                      std::list<std::pair<std::string, NodeGuiPtr> > *newNodes)
 {
     if ( !clipboard.isEmpty() ) {
+        // Capture the selection before paste so a single selected node can receive the
+        // pasted node in the tree (same as creating a node with that selection, #819).
+        NodeGuiPtr selectedForAutoConnect;
+        if (_selection.size() == 1) {
+            selectedForAutoConnect = _selection.front();
+        }
+
         double xmax = std::numeric_limits<int>::min();
         double xmin = std::numeric_limits<int>::max();
         double ymin = std::numeric_limits<int>::max();
@@ -159,7 +166,15 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             ///Only compute datas if we're pasting more than 1 node
             _publicInterface->getGui()->getApp()->getProject()->forceComputeInputDependentDataOnAllTrees();
         } else if (newNodesList.size() == 1) {
-            const NodePtr pasted = newNodesList.front()->getNode();
+            const NodeGuiPtr pastedGui = newNodesList.front();
+            // Insert a single pasted node into the tree when one node was selected (#819),
+            // matching create-node auto-connect behavior. Skip if that selection was itself
+            // a pasted node (should not happen) or if the paste restored links that already
+            // wired the new node.
+            if ( selectedForAutoConnect && (selectedForAutoConnect != pastedGui) ) {
+                _publicInterface->moveNodesForIdealPosition(pastedGui, selectedForAutoConnect, true);
+            }
+            const NodePtr pasted = pastedGui->getNode();
             pasted->getEffectInstance()->refreshMetadata_public(true);
             // A PyPlug, whose nodes were connected inside it: refresh the trees inside it, which tells their effects
             // (#1100). refreshMetadata_public() only refreshes downstream.
