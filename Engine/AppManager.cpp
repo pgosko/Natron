@@ -2294,10 +2294,15 @@ AppManager::loadPythonGroups()
         if (gotInfos) {
             qDebug() << "Loading" << moduleName;
             QStringList grouping = QString::fromUtf8( pluginGrouping.c_str() ).split( QChar::fromLatin1('/') );
-            Plugin* p = registerPlugin(modulePath, grouping, QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( pluginLabel.c_str() ), QString::fromUtf8( iconFilePath.c_str() ), QStringList(), false, false, 0, false, version, 0, false);
+            bool isNewOrReplaced = true;
+            Plugin* p = registerPlugin(modulePath, grouping, QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( pluginLabel.c_str() ), QString::fromUtf8( iconFilePath.c_str() ), QStringList(), false, false, 0, false, version, 0, false, &isNewOrReplaced);
 
-            p->setPythonModule(modulePath + moduleName);
-            p->setToolsetScript(isToolset);
+            // First-wins for same ID/version: keep NATRON_PLUGIN_PATH (or earlier path) when
+            // registerPlugin returns the already-active plug-in (#2443 / OfxBundlePyPlugs override).
+            if (isNewOrReplaced) {
+                p->setPythonModule(modulePath + moduleName);
+                p->setToolsetScript(isToolset);
+            }
             loadedModuleNames.insert(moduleName);
         }
     }
@@ -2316,8 +2321,12 @@ AppManager::registerPlugin(const QString& resourcesPath,
                            bool mustCreateMutex,
                            int major,
                            int minor,
-                           bool isDeprecated)
+                           bool isDeprecated,
+                           bool* outIsNewOrReplaced)
 {
+    if (outIsNewOrReplaced) {
+        *outIsNewOrReplaced = true;
+    }
     QRecursiveMutex* pluginMutex = nullptr;
 
     if (mustCreateMutex) {
@@ -2336,7 +2345,29 @@ AppManager::registerPlugin(const QString& resourcesPath,
 
     PluginsMap::iterator found = _imp->_plugins.find(stdID);
     if ( found != _imp->_plugins.end() ) {
-        found->second.insert(plugin);
+        // PluginVersionsOrdered compares by major.minor only: a second insert with the same
+        // version is a no-op and would leave the caller holding an orphan Plugin* while
+        // getPluginBinary() still returns the old entry (#2443).
+        std::pair<PluginVersionsOrdered::iterator, bool> inserted = found->second.insert(plugin);
+        if (!inserted.second) {
+            Plugin* existing = *inserted.first;
+            // Only refresh a deactivated entry (tests / reload after Cleanup). An active one
+            // must keep first-wins (e.g. NATRON_PLUGIN_PATH override before a bundled PyPlug).
+            if ( !existing->isActivated() ) {
+                existing->replaceRegistration(resourcesPath, groups, pluginLabel, pluginIconPath, groupIconPath);
+#ifdef NATRON_ENABLE_IO_META_NODES
+                if ( ReadNode::isBundledReader( stdID, false ) ||
+                     WriteNode::isBundledWriter( stdID, false ) ) {
+                    existing->setForInternalUseOnly(true);
+                }
+#endif
+            } else if (outIsNewOrReplaced) {
+                *outIsNewOrReplaced = false;
+            }
+            delete plugin;
+
+            return existing;
+        }
     } else {
         PluginVersionsOrdered set;
         set.insert(plugin);

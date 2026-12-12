@@ -140,6 +140,7 @@ set(Tests_SOURCES
     PixelAspectReformat_Test.cpp
     PlaneToColor_Test.cpp
     PluginGrouping_Test.cpp
+    PluginReregister_Test.cpp
     PrecompLoad_Test.cpp
     ProcessHandler_Test.cpp
     ProjectAutoSave_Test.cpp

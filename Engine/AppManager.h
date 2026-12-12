@@ -442,6 +442,9 @@ public:
     {
     }
 
+    // When outIsNewOrReplaced is non-null: set true if this call created the entry or
+    // refreshed a deactivated one; false if an already-active same-version entry was kept
+    // (first-wins — caller must not overwrite setPythonModule / similar).
     Plugin* registerPlugin(const QString& resourcesPath,
                            const QStringList & groups,
                            const QString & pluginID,
@@ -454,7 +457,8 @@ public:
                            bool mustCreateMutex,
                            int major,
                            int minor,
-                           bool isDeprecated);
+                           bool isDeprecated,
+                           bool* outIsNewOrReplaced = 0);
 
     bool isNCacheFilesOpenedCapped() const;
     size_t getNCacheFilesOpened() const;
