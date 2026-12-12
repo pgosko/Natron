@@ -17,6 +17,10 @@ for p in (RECTANGLE, MERGE):
 TOLERANCE = 10.0  # the click tolerance of an arrow, in node graph units (kGraphicalContainerOffset in Edge.cpp)
 COUNT = 6
 
+# This test's geometry assumes straight center-to-center arrows (unconnected A from the node
+# centre). Curved connections attach at top/bottom and change those lines.
+natron.getSettings().getParam("curvedConnections").setValue(False)
+
 
 def input_index(node, label):
     for i in range(node.getMaxInputCount()):
