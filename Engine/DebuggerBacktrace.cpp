@@ -34,6 +34,7 @@
 #include <cstring> // memcpy
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #ifdef _WIN32
@@ -57,6 +58,7 @@ namespace {
 const std::string* g_command = nullptr;
 #ifdef _WIN32
 char* g_commandLine = nullptr; // the writable command line of CreateProcessA, made once: print() doesn't allocate
+char* g_environment = nullptr; // CreateProcess env block without bundled PYTHONPATH, or null to inherit (#2766)
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
 #endif
 void (*g_previousAbortHandler)(int) = SIG_DFL;
@@ -114,7 +116,8 @@ runCommand()
     }
     PROCESS_INFORMATION process;
     ZeroMemory( &process, sizeof(process) );
-    if ( !CreateProcessA(NULL, g_commandLine, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process) ) {
+    // g_environment null: inherit; else PYTHONPATH without the bundled Python (#2766)
+    if ( !CreateProcessA(NULL, g_commandLine, NULL, NULL, TRUE, 0, g_environment, NULL, &startup, &process) ) {
         std::fprintf(stderr, "DebuggerBacktrace: could not start the command (error %lu)\n", (unsigned long)GetLastError());
 
         return -1;
@@ -133,7 +136,45 @@ runCommand()
 #endif
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+// Environment block for CreateProcessA: the current environment with PYTHONPATH from
+// pythonPathWithoutBundledPython(), so a debugger whose embedded Python differs from Natron's can start (#2766).
+// Returns null when setupPythonEnv() did not change PYTHONPATH (CreateProcess inherits).
+char*
+makeEnvironmentWithoutBundledPythonPath()
+{
+    std::string value;
+
+    if ( !NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&value) ) {
+        return nullptr;
+    }
+    char* strings = GetEnvironmentStringsA();
+    if (!strings) {
+        return nullptr;
+    }
+    std::string block;
+    for (const char* p = strings; *p; ) {
+        const std::size_t len = std::strlen(p);
+        if ( (len >= 11) && (_strnicmp(p, "PYTHONPATH=", 11) == 0) ) {
+            // replaced below (or omitted when value is empty: unset)
+        } else {
+            block.append(p, len + 1);
+        }
+        p += len + 1;
+    }
+    FreeEnvironmentStringsA(strings);
+    if ( !value.empty() ) {
+        block += "PYTHONPATH=";
+        block += value;
+        block += '\0';
+    }
+    block += '\0';
+    char* out = new char[block.size()];
+    std::memcpy( out, block.data(), block.size() );
+
+    return out;
+}
+#else
 // The shell commands that give the command PYTHONPATH without the directories of the bundled Python, if Python setup
 // added them (setupPythonEnv()): with their standard library, a debugger built with another Python version can't run
 // its Python (Rocky Linux 9's gdb, with Python 3.9, ends with "Fatal Python error" and prints nothing, where Natron's
@@ -222,6 +263,7 @@ install(const std::string& command)
     g_command = new std::string( expandCommand(command, pid) ); // never deleted (see g_command)
     g_commandLine = new char[g_command->size() + 1];
     std::memcpy( g_commandLine, g_command->c_str(), g_command->size() + 1 );
+    g_environment = makeEnvironmentWithoutBundledPythonPath(); // never deleted (see g_command)
 #else
     g_command = new std::string( pythonPathCommands() + expandCommand(command, pid) ); // never deleted (see g_command)
 #endif
