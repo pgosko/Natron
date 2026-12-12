@@ -3890,6 +3890,13 @@ exportGroupInternal(int indentLevel,
                                                      QString::fromUtf8( cloneOriginal->getScriptName_mt_safe().c_str() ) + QLatin1Char(')') );
             hasExported = true;
         }
+        // A nested Group's own links are written at the end of its exportGroupInternal with the
+        // in-scope groupName (e.g. groupgroupgroup), not the parent-prefixed child name
+        // (groupgroupInner), which raised NameError when those links ran (#2487). PyPlugs are
+        // not recursed into, so their links still go through this path.
+        if ( (*it)->isEffectGroup() && !(*it)->isPyPlug() ) {
+            continue;
+        }
         if ( exportKnobLinks(indentLevel, groupNode, *it, groupName, nodeQualifiedName, ts, cloneOriginal) ) {
             hasExported = true;
         }

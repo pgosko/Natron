@@ -1368,8 +1368,8 @@ TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
 }
 
 // A Group parameter linked to another parameter of the same Group must export through the Group's variable
-// in that scope (e.g. groupgroup), not the parent-prefixed child name (groupgroupDropShadow2), which raises
-// NameError when the nested Group's own links run (#2487).
+// in that scope (e.g. groupgroupgroup for Outer/Inner under the project), not the parent-prefixed child
+// name (groupgroupInner), which raises NameError when the nested Group's own links run (#2487).
 TEST(ProjectPythonRoundTrip, GroupSelfLinkUsesGroupVariable)
 {
     AppInstancePtr app = appPTR->getTopLevelInstance();
@@ -1405,10 +1405,12 @@ TEST(ProjectPythonRoundTrip, GroupSelfLinkUsesGroupVariable)
     ASSERT_TRUE( saveAndLoad(dir, "selflink.py", eProjectFileFormatPython) );
 
     const QByteArray py = NatronTest::readFile( dir + QString::fromUtf8("selflink.py") );
-    // Must use the nested group variable, not the parent-prefixed child name (#2487)
-    EXPECT_TRUE( py.contains("slaveTo(groupgroup.getParam(\"natronTestMaster\")") ) << py.constData();
+    // Outer is under project "group", Inner under Outer: the in-scope variable is groupgroupgroup
+    // (groupgroupgroup = groupgroupInner). Not the parent-prefixed child name (#2487).
+    EXPECT_TRUE( py.contains("slaveTo(groupgroupgroup.getParam(\"natronTestMaster\")") ) << py.constData();
     EXPECT_FALSE( py.contains("slaveTo(groupInner.getParam") ) << py.constData();
     EXPECT_FALSE( py.contains("slaveTo(groupgroupInner.getParam") ) << py.constData();
+    EXPECT_FALSE( py.contains("slaveTo(groupgroup.getParam(\"natronTestMaster\")") ) << py.constData();
 
     NodePtr loadedInner = project->getNodeByFullySpecifiedName("Outer.Inner");
     ASSERT_TRUE( bool(loadedInner) );
