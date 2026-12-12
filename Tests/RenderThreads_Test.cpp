@@ -218,6 +218,39 @@ protected:
         return true;
     }
 
+    // Like waitForRenderEnd, but fails only when no new frameRendered for stallTimeoutMs (#2722),
+    // with a separate generous limit for the whole render (totalTimeoutMs).
+    bool waitForRenderEndNoStall(const std::shared_ptr<RenderedFrames>& rendered,
+                                 int stallTimeoutMs,
+                                 int totalTimeoutMs) const
+    {
+        QElapsedTimer total;
+        total.start();
+        QElapsedTimer sinceProgress;
+        sinceProgress.start();
+        std::size_t lastCount = 0;
+        while ( output()->isDoingSequentialRender() ) {
+            if (total.elapsed() > totalTimeoutMs) {
+                return false;
+            }
+            std::size_t n = 0;
+            {
+                std::lock_guard<std::mutex> l(rendered->mutex);
+                n = rendered->frames.size();
+            }
+            if (n > lastCount) {
+                lastCount = n;
+                sinceProgress.restart();
+            } else if (sinceProgress.elapsed() > stallTimeoutMs) {
+                return false;
+            }
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+
+        return true;
+    }
+
     // Starts a non-blocking render, and waits until it has started
     void startRender(int first,
                      int last)
@@ -252,7 +285,9 @@ TEST_F(RenderThreadsTest, NoFrameIsDropped)
             rendered->frames.insert(time);
         } ) );
         startRender(1 + i * nFrames, (i + 1) * nFrames);
-        ASSERT_TRUE( waitForRenderEnd(30000) ) << "the render stalled (iteration " << i << ")";
+        // 30 s with no frame is a stall; 5 min covers a slow but progressing machine (#2722)
+        ASSERT_TRUE( waitForRenderEndNoStall(rendered, 30000, 300000) )
+                << "the render stalled (iteration " << i << ")";
         std::size_t nRendered;
         {
             std::lock_guard<std::mutex> l(rendered->mutex);
