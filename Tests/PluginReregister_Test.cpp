@@ -41,29 +41,51 @@ TEST(PluginReregister, SameIdVersionReactivatesExisting)
     const QString pluginID = QString::fromUtf8("net.natron.test.PluginReregister");
     const QStringList grouping = QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test");
 
+    bool isNewOrReplaced = false;
     Plugin* first = appPTR->registerPlugin(QString(), grouping,
                                            pluginID, QString::fromUtf8("PluginReregisterV1"),
                                            QString(), QStringList(),
-                                           false, false, 0, false, 1, 0, false);
+                                           false, false, 0, false, 1, 0, false, &isNewOrReplaced);
     ASSERT_TRUE(first);
+    EXPECT_TRUE(isNewOrReplaced);
     first->setPythonModule( QString::fromUtf8("/tmp/PluginReregisterV1.py") );
     first->setActivated(false);
 
+    isNewOrReplaced = false;
     Plugin* second = appPTR->registerPlugin(QString(), grouping,
                                             pluginID, QString::fromUtf8("PluginReregisterV2"),
                                             QString(), QStringList(),
-                                            false, false, 0, false, 1, 0, false);
+                                            false, false, 0, false, 1, 0, false, &isNewOrReplaced);
     ASSERT_TRUE(second);
     EXPECT_EQ(first, second);
+    EXPECT_TRUE(isNewOrReplaced);
     EXPECT_TRUE( second->isActivated() );
     EXPECT_EQ( QString::fromUtf8("PluginReregisterV2"), second->getPluginLabel() );
 
-    second->setPythonModule( QString::fromUtf8("/tmp/PluginReregisterV2.py") );
+    // Mimic loadPythonGroups: only refresh the Python module when registration applied
+    if (isNewOrReplaced) {
+        second->setPythonModule( QString::fromUtf8("/tmp/PluginReregisterV2.py") );
+    }
 
     Plugin* lookedUp = appPTR->getPluginBinary(pluginID, 1, 0, false);
     ASSERT_TRUE(lookedUp);
     EXPECT_EQ(second, lookedUp);
     EXPECT_EQ( QString::fromUtf8("/tmp/PluginReregisterV2.py"), lookedUp->getPythonModule() );
+
+    // An already-active same-version registration keeps first-wins; callers must not overwrite
+    isNewOrReplaced = true;
+    Plugin* third = appPTR->registerPlugin(QString(), grouping,
+                                           pluginID, QString::fromUtf8("PluginReregisterV3"),
+                                           QString(), QStringList(),
+                                           false, false, 0, false, 1, 0, false, &isNewOrReplaced);
+    ASSERT_TRUE(third);
+    EXPECT_EQ(second, third);
+    EXPECT_FALSE(isNewOrReplaced);
+    EXPECT_EQ( QString::fromUtf8("PluginReregisterV2"), third->getPluginLabel() );
+    if (isNewOrReplaced) {
+        third->setPythonModule( QString::fromUtf8("/tmp/PluginReregisterV3.py") );
+    }
+    EXPECT_EQ( QString::fromUtf8("/tmp/PluginReregisterV2.py"), third->getPythonModule() );
 
     // Leave deactivated so later scans / tests do not offer this fake plug-in
     lookedUp->setActivated(false);

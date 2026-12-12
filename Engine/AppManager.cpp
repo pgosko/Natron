@@ -2294,10 +2294,15 @@ AppManager::loadPythonGroups()
         if (gotInfos) {
             qDebug() << "Loading" << moduleName;
             QStringList grouping = QString::fromUtf8( pluginGrouping.c_str() ).split( QChar::fromLatin1('/') );
-            Plugin* p = registerPlugin(modulePath, grouping, QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( pluginLabel.c_str() ), QString::fromUtf8( iconFilePath.c_str() ), QStringList(), false, false, 0, false, version, 0, false);
+            bool isNewOrReplaced = true;
+            Plugin* p = registerPlugin(modulePath, grouping, QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( pluginLabel.c_str() ), QString::fromUtf8( iconFilePath.c_str() ), QStringList(), false, false, 0, false, version, 0, false, &isNewOrReplaced);
 
-            p->setPythonModule(modulePath + moduleName);
-            p->setToolsetScript(isToolset);
+            // First-wins for same ID/version: keep NATRON_PLUGIN_PATH (or earlier path) when
+            // registerPlugin returns the already-active plug-in (#2443 / OfxBundlePyPlugs override).
+            if (isNewOrReplaced) {
+                p->setPythonModule(modulePath + moduleName);
+                p->setToolsetScript(isToolset);
+            }
             loadedModuleNames.insert(moduleName);
         }
     }
@@ -2316,8 +2321,12 @@ AppManager::registerPlugin(const QString& resourcesPath,
                            bool mustCreateMutex,
                            int major,
                            int minor,
-                           bool isDeprecated)
+                           bool isDeprecated,
+                           bool* outIsNewOrReplaced)
 {
+    if (outIsNewOrReplaced) {
+        *outIsNewOrReplaced = true;
+    }
     QRecursiveMutex* pluginMutex = nullptr;
 
     if (mustCreateMutex) {
@@ -2352,6 +2361,8 @@ AppManager::registerPlugin(const QString& resourcesPath,
                     existing->setForInternalUseOnly(true);
                 }
 #endif
+            } else if (outIsNewOrReplaced) {
+                *outIsNewOrReplaced = false;
             }
             delete plugin;
 
