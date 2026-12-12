@@ -15,9 +15,26 @@ mkdir -p "$tmp/bin"
 # commit in $tmp/commit-TAG (fails if missing)
 cat > "$tmp/bin/gh" << 'EOF'
 #!/bin/bash
+# release_upload_replace (#2440): upload NAME.uploading.PID, then api id + PATCH rename to NAME.
+# Log the final NAME as "TAG upload NAME" so the checks stay readable.
 if [ "$1" = api ]; then
+    if [ "$2" = --method ] && [ "$3" = PATCH ]; then
+        name=
+        for a in "$@"; do
+            case $a in name=*) name=${a#name=} ;; esac
+        done
+        tag=$(cat "$GH_FAKE/lastupload-tag" 2>/dev/null || true)
+        [ -n "$tag" ] && [ -n "$name" ] || exit 1
+        echo "$tag upload $name" >> "$GH_FAKE/log"
+        case $name in LATEST_WEEKLY*)
+            src=$(cat "$GH_FAKE/lastupload-file" 2>/dev/null || true)
+            [ -n "$src" ] && cp "$src" "$GH_FAKE/$name" ;;
+        esac
+        exit 0
+    fi
     case $2 in
     "repos/{owner}/{repo}/commits/"*) cat "$GH_FAKE/commit-${2##*/}" 2> /dev/null || exit 1 ;;
+    "repos/{owner}/{repo}/releases/tags/"*|repos/*/releases/tags/*) echo 42 ;;
     *) exit 1 ;;
     esac
     exit 0
@@ -36,9 +53,18 @@ view)
 create) rm -f "$GH_FAKE/missing-$tag"; echo "$tag create $*" >> "$GH_FAKE/log" ;;
 upload) for f in "$@"; do
         [ "$f" != --clobber ] || continue
-        [ "$(basename "$f")" != "${GH_FAKE_FAIL:-}" ] || exit 1
-        echo "$tag upload $(basename "$f")" >> "$GH_FAKE/log"
-        case $(basename "$f") in LATEST_WEEKLY*) cp "$f" "$GH_FAKE/" ;; esac
+        base=$(basename "$f")
+        [ "$base" != "${GH_FAKE_FAIL:-}" ] || exit 1
+        case $base in
+        *.uploading.*)
+            echo "$tag" > "$GH_FAKE/lastupload-tag"
+            echo "$f" > "$GH_FAKE/lastupload-file"
+            ;;
+        *)
+            echo "$tag upload $base" >> "$GH_FAKE/log"
+            case $base in LATEST_WEEKLY*) cp "$f" "$GH_FAKE/" ;; esac
+            ;;
+        esac
     done ;;
 edit) echo "$tag edit $*" >> "$GH_FAKE/log" ;;
 delete-asset) echo "$tag delete $1" >> "$GH_FAKE/log" ;;
@@ -145,19 +171,21 @@ check "macOS with -m: macOS 15 results on both releases" \
     "natron_testing upload Natron-RB-2.6-macOS-arm64-macos15-tests-failures.zip" \
     "natron-weekly upload Natron-RB-2.6-macOS-arm64-20261206-0123456-macos15-tests.txt" \
     "natron-weekly upload Natron-RB-2.6-macOS-arm64-20261206-0123456-macos15-tests-failures.zip"
-absent "macOS with -m: nothing deleted from natron_testing" 'natron_testing delete .*macos15-tests(-summary)?\.txt'
+# replace (#2440) may delete-then-upload the same stable name; do not drop the failures zip of this run
+absent "macOS with -m: this run's failures zip not dropped" 'natron_testing delete .*macos15-tests-failures'
 w=Natron-RB-2.6-macOS-arm64-20261206-0123456
 before "macOS with -m: the key last on natron-weekly" "natron-weekly upload $w-macos15-tests.txt" "natron-weekly upload $w-build-key.txt"
 before "macOS with -m: the macOS 15 results before the package on natron_testing" "natron_testing upload Natron-RB-2.6-macOS-arm64-macos15-tests.txt" \
     "natron_testing upload Natron-RB-2.6-macOS-arm64-build-key.txt"
 
-# a partial macOS 15 set: the earlier run's summary is deleted, this run's tests.txt is not
+# a partial macOS 15 set: the earlier run's summary is deleted; this run's tests.txt is uploaded
+# (replace may delete-then-upload tests.txt; the stale summary must still go)
 : > "$tmp/log"
 "$here/publish_weekly.sh" -m "$f/$b-macos15-tests.txt" "$b" macOS-arm64 "$f/$b.dmg" "$f/$b-tests.txt" "$f/$b-tests-summary.txt" > /dev/null
 check "macOS with a partial -m set: stale summary deleted" \
     "natron_testing upload Natron-RB-2.6-macOS-arm64-macos15-tests.txt" \
     "natron_testing delete Natron-RB-2.6-macOS-arm64-macos15-tests-summary.txt"
-absent "macOS with a partial -m set: this run's tests.txt kept" 'natron_testing delete .*macos15-tests\.txt'
+absent "macOS with a partial -m set: summary not re-uploaded" 'natron_testing upload .*macos15-tests-summary'
 
 if "$here/publish_weekly.sh" -m "$f/$b-macos15-tests.txt" "$b" Linux-x86_64 "$f/$b.dmg" > /dev/null 2>&1; then
     echo "FAIL -m on Linux: accepted"; fails=$((fails + 1))
