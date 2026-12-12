@@ -269,12 +269,6 @@ public:
     // dtor
     virtual ~EffectInstance();
 
-
-    virtual bool canHandleEvaluateOnChangeInOtherThread() const OVERRIDE
-    {
-        return true;
-    }
-
     /**
      * @brief Returns true once the effect has been fully initialized and is ready to have its actions called apart from
      * the createInstanceAction
@@ -1404,6 +1398,7 @@ public:
     virtual GPUSupport supportsGPURender(GPUApi api) const;
 
     /// The instance can render on the CPU: kOfxImageEffectPropCPURenderSupported isn't "false", and it needs no OpenGL
+    /// unless it set kOfxImageEffectPropCPURenderSupported to "true" itself (OfxEffectInstance::canRenderOnCPU())
     virtual bool canRenderOnCPU() const
     {
         return true;

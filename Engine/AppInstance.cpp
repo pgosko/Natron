@@ -35,12 +35,14 @@
 #include <memory> // owner_less
 #include <set>
 #include <cassert>
+#include <optional>
 #include <stdexcept>
 #include <sstream> // stringstream
 
 #include <QAbstractEventDispatcher>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFuture>
 #include <QDateTime>
 #include <QDir>
 #include <QTextStream>
@@ -49,9 +51,12 @@
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QSettings>
+#include <QMutex>
 #include <QSysInfo>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
+#include <QWaitCondition>
 #include <QNetworkReply>
 
 // ofxhPropertySuite.h:565:37: warning: 'this' pointer cannot be null in well-defined C++ code; comparison may be assumed to always evaluate to true [-Wtautological-undefined-compare]
@@ -187,6 +192,7 @@ public:
 
     //When a pyplug is created
     int _creatingGroup;
+    int _creatingPyPlug; // the createInstance() of a PyPlug (not of a toolset) is running: isCreatingPyPlug()
     // True when a pyplug is being created internally without being shown to the user
     bool _creatingInternalNode;
     bool quitPending; // see AppInstance::setQuitPending()
@@ -238,6 +244,7 @@ public:
         , _projectCreatedWithLowerCaseIDs(false)
         , creatingGroupMutex()
         , _creatingGroup(0)
+        , _creatingPyPlug(0)
         , _creatingInternalNode(false)
         , quitPending(false)
         , _creatingNodeQueue()
@@ -279,6 +286,8 @@ public:
     void getSequenceNameFromWriter(const OutputEffectInstance* writer, QString* sequenceName);
 
     void startRenderingFullSequence(bool blocking, const RenderQueueItem& writerWork);
+
+    void renderBlockingOnMainThread(std::list<RenderQueueItem>& items);
 };
 
 AppInstance::AppInstance(int appID)
@@ -1658,6 +1667,11 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews(shared_from_this(), group);
     {
         FlagIncrementer fs(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
+        // the PyPlug's own nodes, not those of a toolset (createNodeInternal())
+        std::optional<FlagIncrementer> pyPlugFlag;
+        if (!istoolsetScript) {
+            pyPlugFlag.emplace(&_imp->_creatingPyPlug, &_imp->creatingGroupMutex);
+        }
         if (_imp->_creatingGroup == 1) {
             bool createGui = !args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI) && !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
             _imp->_creatingInternalNode = !createGui;
@@ -2027,7 +2041,11 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 #endif
 
     try {
-        plugin = appPTR->getPluginBinary(findId, versionMajor, versionMinor, _imp->_projectCreatedWithLowerCaseIDs && serialization);
+        // a project's node (.ntp, or the script of a Python project) keeps its major version with its highest minor,
+        // offered or not (Plugin::isOffered())
+        const bool offeredFirst = !( ( serialization && getProject()->isLoadingProject() ) ||
+                                     getProject()->isRunningPythonProjectScript() );
+        plugin = appPTR->getPluginBinary(findId, versionMajor, versionMinor, _imp->_projectCreatedWithLowerCaseIDs && serialization, offeredFirst);
     } catch (const std::exception & e1) {
         ///Ok try with the old Ids we had in Natron prior to 1.0
         try {
@@ -2047,8 +2065,34 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         return node;
     }
 
+    // A plug-in that the host doesn't offer (it can't render on this host, Plugin::isOffered()) gets no new node in the
+    // project, even from Python (a toolset, a script given on the command line or --onload), or a paste. The nodes that
+    // a project (.ntp, or the script of a Python project) or a PyPlug brings keep their plug-in: as the nodes that exist
+    // when it stops being offered (AppManager::refreshOfferedPlugins()), their renders fail with an error.
+    // A node out of the project is no new node of the user's: the documentation's, or the decoder that a Read node
+    // chose among the offered ones (AppManager::getReaderPluginIDForFileType()).
+    std::string notOfferedReason;
+    const bool offered = plugin->isOffered(&notOfferedReason);
+    if ( !offered &&
+         !getProject()->isLoadingProject() &&
+         !getProject()->isRunningPythonProjectScript() &&
+         !isCreatingPyPlug() &&
+         !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+        const QString message = tr("Cannot create a node of %1: %2.")
+                                .arg( argsPluginID, QString::fromUtf8( notOfferedReason.c_str() ) );
+        if (!isSilentCreation) {
+            Dialogs::errorDialog( tr("Plugin error").toStdString(), message.toStdString(), false );
+        } else {
+            std::cerr << message.toStdString() << std::endl;
+        }
+
+        return node;
+    }
+
     bool allowUserCreatablePlugins = args.getProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins);
-    if ( !plugin->getIsUserCreatable() && !allowUserCreatablePlugins ) {
+    // not offered: decided above
+    const bool userCreatable = offered ? plugin->getIsUserCreatable() : ( !plugin->getIsForInternalUseOnly() && plugin->isActivated() );
+    if ( !userCreatable && !allowUserCreatablePlugins ) {
         //The plug-in should not be instantiable by the user
         qDebug() << "Attempt to create" << argsPluginID << "which is not user creatable";
 
@@ -2774,9 +2818,13 @@ AppInstance::startWritersRendering(bool doBlockingRender,
         // Python state: the callbacks take the GIL with PythonGILLocker.
         PythonGILUnlocker gilUnlocker; // if this thread holds the GIL
         //blocking call, we don't want this function to return pre-maturely, in which case it would kill the app
-        QtConcurrent::blockingMap( itemsToQueue, [&](RenderQueueItem item) {
-            _imp->startRenderingFullSequence(true, item);
-        });
+        if ( QThread::currentThread() == qApp->thread() ) {
+            _imp->renderBlockingOnMainThread(itemsToQueue);
+        } else {
+            QtConcurrent::blockingMap( itemsToQueue, [&](RenderQueueItem item) {
+                _imp->startRenderingFullSequence(true, item);
+            });
+        }
     } else {
         bool isQueuingEnabled = appPTR->getCurrentSettings()->isRenderQueuingEnabled();
         if (isQueuingEnabled) {
@@ -2885,6 +2933,75 @@ AppInstancePrivate::hasNoInput(const OutputEffectInstance* writer)
     return writer->isWriter() && (node->getNInputs() > 0) && !node->getInput(0);
 }
 
+// The blocking renders of items, started on other threads, while the main thread handles the changes of the values set
+// on other threads during the renders (KnobHolder::endChanges()), e.g. by a beforeFrameRender callback: their knob changed
+// handlers (an OpenFX plug-in's kOfxActionInstanceChanged, the Python callbacks) run while the renders go on, as the
+// event loop runs them in an interactive render, and all of them have run when this returns. A command-line render
+// runs no event loop (#2698).
+void
+AppInstancePrivate::renderBlockingOnMainThread(std::list<RenderQueueItem>& items)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    QMutex finishedMutex;
+    QWaitCondition finishedCond;
+    std::size_t nFinished = 0;
+    // counts a render as finished when it returns, also by an exception
+    struct FinishedCounter
+    {
+        QMutex& mutex;
+        QWaitCondition& cond;
+        std::size_t& n;
+        ~FinishedCounter()
+        {
+            QMutexLocker l(&mutex);
+            ++n;
+            cond.wakeOne();
+        }
+    };
+    // The pool thread that runs an item only waits for the render threads (BlockingBackgroundRender::blockingRender()):
+    // it gives its place in the pool back while it waits (QThreadPool::releaseThread()), so that the render, which
+    // counts the active threads of the global pool (OutputSchedulerThread::adjustNumberOfThreads(), the multi-thread
+    // suite, the tiles), gets as many threads as when the main thread waited for it. With several items, more than
+    // maxThreadCount() + 1 of them (the most that blockingMap() on the main thread started) can then run at once, up to
+    // all of them; with a pool of one thread, they run one after the other.
+    struct PoolThreadReleaser
+    {
+        PoolThreadReleaser() { QThreadPool::globalInstance()->releaseThread(); }
+        ~PoolThreadReleaser() { QThreadPool::globalInstance()->reserveThread(); }
+        PoolThreadReleaser(const PoolThreadReleaser&) = delete;
+        PoolThreadReleaser& operator=(const PoolThreadReleaser&) = delete;
+    };
+    QFuture<void> renders = QtConcurrent::map( items, [&](const RenderQueueItem & item) {
+        FinishedCounter counter{finishedMutex, finishedCond, nFinished};
+        PoolThreadReleaser releaser;
+        startRenderingFullSequence(true, item);
+    });
+    {
+        QMutexLocker l(&finishedMutex);
+        while ( nFinished < items.size() ) {
+            l.unlock();
+            KnobHolder::handleChangesPostedToMainThread();
+            l.relock();
+            // a change posted meanwhile waits at most this long
+            if ( nFinished < items.size() ) {
+                finishedCond.wait(&finishedMutex, 20 /*ms*/);
+            }
+        }
+    }
+    renders.waitForFinished();
+    // the changes posted by the end of the renders
+    KnobHolder::handleChangesPostedToMainThread();
+
+    // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on the
+    // main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render may not
+    // run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until then
+    GPUContextPool* pool = appPTR->getGPUContextPool();
+    if (pool) {
+        while ( pool->destroyDetached() ) {
+        }
+    }
+}
+
 void
 AppInstancePrivate::startRenderingFullSequence(bool blocking,
                                                const RenderQueueItem& w)
@@ -2892,15 +3009,6 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     if (blocking) {
         BlockingBackgroundRender backgroundRender(w.work.writer);
         backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep); //< doesn't return before rendering is finished
-        // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on
-        // the main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render
-        // may not run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until
-        // then
-        GPUContextPool* pool = appPTR->getGPUContextPool();
-        if ( pool && ( QThread::currentThread() == qApp->thread() ) ) {
-            while ( pool->destroyDetached() ) {
-            }
-        }
 
         return;
     }
@@ -3458,6 +3566,14 @@ AppInstance::isCreatingPythonGroup() const
     QMutexLocker k(&_imp->creatingGroupMutex);
 
     return _imp->_creatingGroup;
+}
+
+bool
+AppInstance::isCreatingPyPlug() const
+{
+    QMutexLocker k(&_imp->creatingGroupMutex);
+
+    return _imp->_creatingPyPlug > 0;
 }
 
 void

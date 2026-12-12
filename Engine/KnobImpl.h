@@ -2633,6 +2633,7 @@ KnobDoubleBase::resetToDefaultValueWithoutSecretNessAndEnabledNess(int dimension
         }
     }
     ignore_result( setValue(defaultV, ViewSpec::all(), dimension, eValueChangedReasonRestoreDefault, NULL) );
+    onDefaultValueRestored(dimension);
     if (_signalSlotHandler) {
         _signalSlotHandler->s_valueChanged(ViewSpec::all(), dimension, eValueChangedReasonRestoreDefault);
     }
@@ -2652,6 +2653,7 @@ Knob<T>::resetToDefaultValueWithoutSecretNessAndEnabledNess(int dimension)
     clearExpression(dimension, true);
     resetExtraToDefaultValue(dimension);
     ignore_result( setValue(defaultV, ViewSpec::all(), dimension, eValueChangedReasonRestoreDefault, NULL) );
+    onDefaultValueRestored(dimension);
     if (_signalSlotHandler) {
         _signalSlotHandler->s_valueChanged(ViewSpec::all(), dimension, eValueChangedReasonRestoreDefault);
     }
@@ -2662,7 +2664,13 @@ void
 Knob<T>::resetToDefaultValue(int dimension)
 {
     resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
-    setSecret( getDefaultIsSecret() );
+    // the visible state of a project parameter is Natron's (KnobHelper::hasModificationsForSerialization()): the reset
+    // of its value (Reset to default in its right-click menu, Restore Defaults) keeps it, e.g. "Natron 2.5 Alpha to
+    // Color" shown in a project that comes from Natron 2.5; a new project gives the default one back
+    // (Project::doResetEnd()) (#2792)
+    if ( !getHolder() || !getHolder()->isProject() ) {
+        setSecret( getDefaultIsSecret() );
+    }
     setEnabled( dimension, isDefaultEnabled(dimension) );
 }
 
@@ -2723,7 +2731,9 @@ KnobDoubleBase::resetToDefaultValue(int dimension)
     if (_signalSlotHandler) {
         _signalSlotHandler->s_valueChanged(ViewSpec::all(), dimension, eValueChangedReasonRestoreDefault);
     }
-    setSecret( getDefaultIsSecret() );
+    if ( !getHolder() || !getHolder()->isProject() ) { // as Knob<T>::resetToDefaultValue()
+        setSecret( getDefaultIsSecret() );
+    }
     setEnabled( dimension, isDefaultEnabled(dimension) );
 }
 
@@ -3093,11 +3103,21 @@ Knob<T>::addQueuedKeyFrameToGuiCurve(const KeyFrame& key,
 }
 
 template <typename T>
+std::size_t
+Knob<T>::getQueuedValuesCount() const
+{
+    std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
+
+    return _setValuesQueue.size();
+}
+
+template <typename T>
 bool
 Knob<T>::dequeueValuesSet(bool disableEvaluation)
 {
     std::map<int, ValueChangedReasonEnum> dimensionChanged;
     bool ret = false;
+    std::size_t queuedCount = 0;
 
     cloneGuiCurvesIfNeeded(dimensionChanged);
     // The dimensions whose GUI curve was edited during the render (e.g. an undo that removed a key) were just copied to
@@ -3156,6 +3176,7 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
                 }
             }
         }
+        queuedCount = _setValuesQueue.size();
         _setValuesQueue.clear();
     }
     cloneInternalCurvesIfNeeded(dimensionChanged);
@@ -3177,6 +3198,7 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
         }
         endChanges();
     }
+    onQueuedValuesDequeued(queuedCount);
 
     return ret;
 } // >::dequeueValuesSet

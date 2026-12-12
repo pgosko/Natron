@@ -41,6 +41,8 @@ set(Tests_SOURCES
     ImageCache_Test.cpp
     Image_Test.cpp
     InOrderRender_Test.cpp
+    KnobChangeOnAnotherThread_Test.cpp
+    KnobCopy_Test.cpp
     KnobDimensionRange_Test.cpp
     KnobDimensionsChange_Test.cpp
     KnobDuplicate_Test.cpp
@@ -135,6 +137,7 @@ set(Tests_SOURCES
     OpenGLRenderers_Test.cpp
     OperationCost_Test.cpp
     ParamRandom_Test.cpp
+    PixelAspectReformat_Test.cpp
     PlaneToColor_Test.cpp
     PluginGrouping_Test.cpp
     PrecompLoad_Test.cpp
@@ -261,7 +264,7 @@ set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
-        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*")
+        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled*:OpenGLRenderers.*:OfxCPURenderSupport.*")
     # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
     # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
     # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests
@@ -683,9 +686,10 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
             "OFX_PLUGIN_PATH=${_natron_gui_test_ofx_path}")
     endif()
 endforeach()
-# the PyPlug that test_pyplug_export_version.py exports (#1527)
+# the PyPlug that test_pyplug_export_version.py exports (#1527), and the one that test_graph_par_reformat.py
+# creates with the Tab dialog
 if(TEST gui.pyplug_export_version)
-    set_property(TEST gui.pyplug_export_version APPEND PROPERTY ENVIRONMENT
+    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
@@ -734,6 +738,7 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
+    headless.connect_par_reformat
     APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 # an init.py that adds a directory of PyPlugs with natron.appendToNatronPath() (#1271)

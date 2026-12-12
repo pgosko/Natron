@@ -767,6 +767,7 @@ Image::onMemoryAllocated(bool diskRestoration)
 {
     if (_cache || _useBitmap) {
         _bitmap.initialize(_bounds);
+        _bitmapSize.store( _bitmap.getBounds().area() );
     }
 
     if (diskRestoration) {
@@ -1109,11 +1110,21 @@ Image::ensureBounds(const RectI& newBounds,
                     bool fillWithBlackAndTransparent,
                     bool setBitmapTo1)
 {
-    if ( getBounds().contains(newBounds) ) {
+    // newBounds may be the bounds of this image's own parameters (getOrCreateFromCacheInternal()), which another
+    // thread's ensureBounds() changes under the write lock: read it under a lock. The read lock first, so that an
+    // image already big enough doesn't wait for its readers (Image::ReadAccess, which a downstream render may hold
+    // while it waits for this thread).
+    {
+        QReadLocker k(&_entryLock);
+        if ( _bounds.contains(newBounds) ) {
+            return false;
+        }
+    }
+    QWriteLocker k(&_entryLock);
+    if ( _bounds.contains(newBounds) ) {
+        // another thread grew it meanwhile
         return false;
     }
-
-    QWriteLocker k(&_entryLock);
     RectI merge = newBounds;
     merge.merge(_bounds);
 
@@ -1127,7 +1138,14 @@ Image::ensureBounds(const RectI& newBounds,
     assert( _bounds.contains(newBounds) );
     swapBuffer(*tmpImg);
     if ( usesBitMap() ) {
+        const std::size_t oldBitmapSize = _bitmapSize.load();
         _bitmap.swap(tmpImg->_bitmap);
+        _bitmapSize.store( _bitmap.getBounds().area() );
+        // swapBuffer() reported the new buffer with the old bitmap: the cache subtracts the whole size() when the
+        // image leaves it
+        if (_cache) {
+            _cache->notifyEntrySizeChanged( oldBitmapSize, _bitmapSize.load() );
+        }
     }
 
     return true;

@@ -562,7 +562,8 @@ setUnlicensed(const Node& node,
     // (Node::getPlugin() is const: the application's plug-in list gives the same plug-in)
     Plugin* binary = 0;
     try {
-        binary = appPTR->getPluginBinary(plugin->getPluginID(), plugin->getMajorVersion(), plugin->getMinorVersion(), false);
+        binary = appPTR->getPluginBinary(plugin->getPluginID(), plugin->getMajorVersion(), plugin->getMinorVersion(), false,
+                                         false /*offeredFirst*/);
     } catch (const std::exception&) {
         binary = 0;
     }
@@ -3574,15 +3575,11 @@ OfxEffectInstance::canRenderOnCPU() const
     if ( !effectInstance() ) {
         return true;
     }
-    // Natron's rule (EffectInstanceRenderRoI.cpp): the CPU unless kOfxImageEffectPropCPURenderSupported is "false" or
-    // OpenGL is "needed", as openfx HostSupport's ImageEffect::canRenderOnCPU() except its exception for an OpenGL
-    // "needed" plug-in that set the CPU to "true" itself. OpenCL, Metal and CUDA have no "needed": "A host treats a
-    // plug-in's "needed" as "true"" (ofxGPURender.h, bufferApiSupport()).
-    if (effectInstance()->getProps().getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") {
-        return false;
-    }
-
-    return supportsOpenGLRender() != ePluginOpenGLRenderSupportNeeded;
+    // openfx HostSupport's rule (ImageEffect::canRenderOnCPU()): the CPU unless kOfxImageEffectPropCPURenderSupported
+    // is "false", or OpenGL is "needed" and the plug-in didn't set kOfxImageEffectPropCPURenderSupported to "true"
+    // itself (then it may render on the CPU, and retry there after a failed OpenGL render). OpenCL, Metal and CUDA
+    // have no "needed": "A host treats a plug-in's "needed" as "true"" (ofxGPURender.h, bufferApiSupport()).
+    return OFX::Host::ImageEffect::canRenderOnCPU( *effectInstance() );
 }
 
 bool

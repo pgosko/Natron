@@ -665,6 +665,8 @@ Project::loadProjectImpl(const QString & path,
     } catch (const std::exception & e) {
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        // the project loaded so far stays open, as after a load that succeeds (finishLoad())
+        _imp->showNatron25AlphaToColorIfOn();
         // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
         // after a load that succeeds (loadProjectInternal())
         dropKeyFramesOfNonAnimatingKnobs();
@@ -681,6 +683,7 @@ Project::loadProjectImpl(const QString & path,
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         dropKeyFramesOfNonAnimatingKnobs(); // as above
+        _imp->showNatron25AlphaToColorIfOn(); // as above
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -929,6 +932,7 @@ Project::finishLoad(bool isAutoSave)
         createLockFile();
     }
 
+    _imp->showNatron25AlphaToColorIfOn(); // which the callback may read
     _imp->runOnProjectLoadCallback();
 
     ///Process all events before flagging that we're no longer loading the project
@@ -965,10 +969,19 @@ Project::loadPythonProjectInternal(const QString & path,
     _imp->guiDataWithoutGui.reset();
     // the script sets the GUI data of the nodes (see onGuiDataSet())
     _imp->pythonProjectSetGuiData = false;
-    _imp->runningPythonProjectScript = true;
     std::string error;
-    const bool scriptOk = getApp()->runPythonProjectScript(filePath, &error);
-    _imp->runningPythonProjectScript = false;
+    bool scriptOk;
+    {
+        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
+        // (isRunningPythonProjectScript())
+        struct RunningScript
+        {
+            std::atomic<bool>& flag;
+            explicit RunningScript(std::atomic<bool>& f) : flag(f) { flag = true; }
+            ~RunningScript() { flag = false; }
+        } running(_imp->runningPythonProjectScript);
+        scriptOk = getApp()->runPythonProjectScript(filePath, &error);
+    }
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())
@@ -1986,13 +1999,21 @@ Project::initializeKnobs()
     _imp->natron25AlphaToColor->setDefaultValue(false);
     _imp->natron25AlphaToColor->setAnimationEnabled(false);
     _imp->natron25AlphaToColor->setEvaluateOnChange(false);
-    _imp->natron25AlphaToColor->setHintToolTip( tr("When checked, an alpha-only image (a matte) that a node gets or renders "
-                                                    "where it needs color (RGB or RGBA) has its alpha in red, green and "
-                                                    "blue, as in Natron 2.5 and earlier. When unchecked, red, green and "
-                                                    "blue are black. A one-channel layer that is not an alpha (a depth "
+    // shown in a project that comes from Natron 2.5, where the user turns it off and on to compare: its edits are undone
+    // (a knob that doesn't evaluate on change is not undoable by default, KnobHelper::getCanUndo()) (#2792)
+    _imp->natron25AlphaToColor->setCanUndo(true);
+    _imp->natron25AlphaToColor->setHintToolTip( tr("Converts alpha-only images to color as Natron 2.5 and earlier did: "
+                                                    "an alpha-only image (a matte) that a node gets or renders where it "
+                                                    "needs color (RGB or RGBA) has its alpha in red, green and blue, "
+                                                    "instead of black. A one-channel layer that is not an alpha (a depth "
                                                     "pass) has its value in red, green, blue and alpha either way. "
-                                                    "Checked when a project saved by Natron 2.5 or earlier opens, and "
-                                                    "saved with it; unchecked in new projects.") );
+                                                    "Natron turns it on when it opens a project saved by Natron 2.5 or "
+                                                    "earlier, and the project saves it while it is on; it is off in new "
+                                                    "projects.") );
+    // hidden from the panel (a compatibility setting, set by the project load; Python sets it by its name), except in a
+    // project that comes from Natron 2.5 (ProjectPrivate::showNatron25AlphaToColorIfOn()); secret by default: hidden in
+    // a new project, and Restore Defaults keeps it (DockablePanel::onRestoreDefaultsButtonClicked())
+    _imp->natron25AlphaToColor->setSecretByDefault(true);
     page->addKnob(_imp->natron25AlphaToColor);
 
     KnobPagePtr viewsPage = AppManager::createKnob<KnobPage>( this, tr("Views") );
@@ -2799,8 +2820,9 @@ Project::onKnobValueChanged(KnobI* knob,
         Q_EMIT projectViewsChanged();
         shouldAutoSave = true;
     } else if  ( knob == _imp->defaultLayersList.get() ) {
-        if (reason == eValueChangedReasonUserEdited) {
-            ///default layers change, notify all nodes so they rebuild their layers menus
+        // the nodes rebuild their layer menus, also after a change that is not a user edit: Restore Defaults,
+        // app.addProjectLayer() (#2787)
+        if ( !isLoadingProject() ) {
             forceComputeInputDependentDataOnAllTrees();
         }
         shouldAutoSave = true;
@@ -2935,6 +2957,12 @@ Project::isLoadingProject() const
     QMutexLocker l(&_imp->isLoadingProjectMutex);
 
     return _imp->isLoadingProject;
+}
+
+bool
+Project::isRunningPythonProjectScript() const
+{
+    return _imp->runningPythonProjectScript;
 }
 
 AlphaToColorEnum
@@ -3548,6 +3576,9 @@ Project::doResetEnd(bool aboutToQuit)
             for (int j = 0; j < knobs[i]->getDimension(); ++j) {
                 knobs[i]->resetToDefaultValue(j);
             }
+            // which the reset of a project parameter keeps (Knob<T>::resetToDefaultValue()): "Natron 2.5 Alpha to
+            // Color", shown in a project that came from Natron 2.5, is hidden in the new project (#2792)
+            knobs[i]->setSecret( knobs[i]->getDefaultIsSecret() );
         }
 
 
@@ -3559,6 +3590,8 @@ Project::doResetEnd(bool aboutToQuit)
         // (#2355). A project being loaded then goes to the frame saved with it (restoreFromSerialization(), the
         // app.timelineSetTime() line of a Python project).
         _imp->timeline->seekFrame(_imp->frameRange->getValue(0), false, nullptr, eTimelineChangeReasonOtherSeek);
+
+        Q_EMIT projectReset();
     }
 
     {

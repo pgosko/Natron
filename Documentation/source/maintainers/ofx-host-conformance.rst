@@ -40,8 +40,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - NEXT
       * - :ref:`Core <ofx-host-conformance-core>`
         - 99
-        - 84
-        - 9
+        - 82
+        - 11
         - 1
         - 0
         - 5
@@ -72,8 +72,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 320
-        - 44
+        - 318
+        - 46
         - 5
         - 1
         - 14
@@ -174,6 +174,15 @@ details.
    * - Core P2
      - Parameter instances report kOfxTypeParameter instead of
        kOfxTypeParameterInstance (PARTIAL).
+   * - Core A1
+     - When a project loads, the nodes inside a PyPlug get the values saved
+       in the project after CreateInstance, with no InstanceChanged
+       (PARTIAL).
+   * - Core T10
+     - The tracker's pattern-matching mode calls the kOfxActionInstanceChanged
+       of its TrackerPM plug-in from the tracking threads, while the main thread
+       may run it for the values that the previous step set (PARTIAL,
+       deliberate).
    * - Core H1, C7
      - The host properties are read-only, but the deliberate
        ``ePluginReadOnlyWarn`` policy still lets plug-ins write them, with a
@@ -185,8 +194,11 @@ details.
      - The clip-preference restrictions of the contexts are not enforced
        (PARTIAL).
    * - Image effects 3.8, 3.11, 4.7
-     - A PAR mismatch is not resampled, and a frame-rate change is not mapped
-       to the output frame range (PARTIAL).
+     - A PAR mismatch is resampled only by a Reformat that the Node Graph
+       proposes or that Python inserts, to the other inputs' PAR rather than
+       the smallest of all (project loads and later upstream PAR changes keep
+       it), and a frame-rate change is not mapped to
+       the output frame range (PARTIAL).
    * - Image effects 5.4, 5.21
      - Non-tiled input clips can get less than their RoD, and plug-ins
        without multi-resolution support get no padded inputs (PARTIAL,

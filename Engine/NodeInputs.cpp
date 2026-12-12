@@ -47,6 +47,7 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/ThreadPool.h"
 #include "Engine/OpenGLViewerI.h"
+#include "Engine/PixelAspectReformat.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -957,14 +958,22 @@ Node::canConnectInput(const NodePtr& input,
     }
 
     ///Check for invalid index
+    bool alreadyConnected;
     {
         QMutexLocker l(&_imp->inputsMutex);
         if ( (inputNumber < 0) || ( inputNumber >= (int)_imp->guiInputs.size() ) ) {
             return eCanConnectInput_indexOutOfRange;
         }
-        if ( _imp->guiInputs[inputNumber].lock() ) {
-            return eCanConnectInput_inputAlreadyConnected;
+        alreadyConnected = (bool)_imp->guiInputs[inputNumber].lock();
+    }
+    if (alreadyConnected) {
+        // a reconnection (the Node Graph replaces the input) must not close a cycle either: replaceInput() would
+        // refuse it without saying why
+        if ( !checkIfConnectingInputIsOk( input.get() ) ) {
+            return eCanConnectInput_graphCycles;
         }
+
+        return eCanConnectInput_inputAlreadyConnected;
     }
 
     NodeGroup* isGrp = input->isEffectGroup();
@@ -994,22 +1003,19 @@ Node::canConnectInput(const NodePtr& input,
         }
     }
 
-    {
-        ///Check for invalid pixel aspect ratio if the node doesn't support multiple clip PARs
+    // An input with another pixel aspect ratio than the others, if the node doesn't support multiple clip PARs
+    // (the Node Graph then proposes a Reformat, see PixelAspectReformat)
+    if ( PixelAspectReformat::getMismatch(*this, input, inputNumber, NULL, NULL) ) {
+        return eCanConnectInput_differentPars;
+    }
 
-        double inputPAR = input->getEffectInstance()->getAspectRatio(-1);
+    {
         double inputFPS = input->getEffectInstance()->getFrameRate();
         QMutexLocker l(&_imp->inputsMutex);
 
         for (InputsV::const_iterator it = _imp->guiInputs.begin(); it != _imp->guiInputs.end(); ++it) {
             NodePtr node = it->lock();
             if (node) {
-                if ( !_imp->effect->supportsMultipleClipPARs() ) {
-                    if (node->getEffectInstance()->getAspectRatio(-1) != inputPAR) {
-                        return eCanConnectInput_differentPars;
-                    }
-                }
-
                 if (std::abs(node->getEffectInstance()->getFrameRate() - inputFPS) > 0.01) {
                     return eCanConnectInput_differentFPS;
                 }

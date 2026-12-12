@@ -33,6 +33,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <list>
 #include <memory>
@@ -50,6 +51,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Image.h"
 #include "Engine/ImageKey.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -401,6 +403,37 @@ TEST_F(ImageCacheTest, TrimCapsTheCacheUntilAllowGrowth)
     EXPECT_LT( cap + imageSize, _cache->getMemoryCacheSize() ) << "the cache did not grow again";
 }
 
+// #2743: a cached image that grows (Image::ensureBounds(), with a bitmap) is counted in the cache's memory with its new
+// buffer and its new bitmap, so that the cache's memory comes back to where it was when the image leaves it
+TEST_F(ImageCacheTest, GrownImageIsCountedWithItsBitmap)
+{
+    _cache->waitForDeleterThread();
+    const std::size_t baseline = _cache->getMemoryCacheSize();
+    ImagePtr image = createImage(makeKey(_holderA, 0x3000), 0);
+    ASSERT_TRUE( bool(image) );
+    image->allocateMemory();
+    ASSERT_TRUE( image->usesBitMap() );
+    EXPECT_EQ( baseline + image->size(), _cache->getMemoryCacheSize() );
+
+    ASSERT_TRUE( image->ensureBounds( RectI(0, 0, 64, 48) ) );
+    EXPECT_EQ( baseline + image->size(), _cache->getMemoryCacheSize() ) << "the cache did not count the grown bitmap";
+
+    image.reset();
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), true);
+    _cache->waitForDeleterThread();
+    EXPECT_EQ( baseline, _cache->getMemoryCacheSize() );
+}
+
+// A shrink reported to the cache larger than its memory count leaves the count at 0, as the destruction of an entry
+// does, instead of wrapping it around
+TEST_F(ImageCacheTest, ShrinkBelowZeroStopsAtZero)
+{
+    _cache->waitForDeleterThread();
+    const std::size_t count = _cache->getMemoryCacheSize();
+    _cache->notifyEntrySizeChanged(count + 100, 0);
+    EXPECT_EQ( (std::size_t)0, _cache->getMemoryCacheSize() );
+}
+
 // #2595: the chain from the memory pressure monitor to Natron's node cache: a warning trims the node cache to 75 % (on
 // the monitor's thread, within a poll period), and the cache grows again once the level is normal. The test empties the
 // node cache first and measures all of it
@@ -454,4 +487,37 @@ TEST_F(ImageCacheTest, NodeCacheIsTrimmedWhenTheSystemIsShortOfMemory)
     fill(0xF100);
     appPTR->waitForCacheThreads();
     EXPECT_LE(before + 8 * imageSize, appPTR->getCachesTotalMemorySize() ) << "the node cache did not grow again";
+}
+
+// The size of an image (Image::size(), which the cache reads to account for its entries) read while another thread
+// grows the image (Image::ensureBounds(), which swaps its buffer and bitmap): it reads no buffer or bitmap that the
+// other thread is changing (ThreadSanitizer reported such reads), and it only grows. In a normal build this checks only
+// that the size grows; the race itself is found by the ThreadSanitizer job, which runs this test.
+TEST(CacheEntrySize, SizeReadWhileAnotherThreadGrowsTheImage)
+{
+    // with a bitmap, as the images in the cache have
+    ImagePtr img = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), RectD(0., 0., 16., 16.), RectI(0, 0, 16, 16), 0, 1.,
+                                            eImageBitDepthFloat, eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true );
+    const int nSteps = 100;
+    std::atomic<bool> grown{false};
+    std::thread grower([img, &grown]() {
+        for (int i = 1; i <= nSteps; ++i) {
+            img->ensureBounds( RectI(0, 0, 16 + 4 * i, 16) );
+        }
+        grown = true;
+    });
+    std::size_t previous = 0;
+    bool shrank = false;
+    while (!grown) {
+        const std::size_t current = img->size();
+        if (current < previous) {
+            shrank = true;
+        }
+        previous = current;
+    }
+    grower.join();
+    EXPECT_FALSE(shrank) << "the size of the image got smaller while it grew";
+    const std::size_t width = 16 + 4 * nSteps;
+    // the RGBA float pixels, and one byte of bitmap per pixel
+    EXPECT_EQ( width * 16 * 4 * sizeof(float) + width * 16, img->size() );
 }

@@ -19,7 +19,7 @@ project settings from its script name, or ``None`` if there is none::
 The script names of the project settings, by tab of the panel:
 
 - *Settings*: ``projectPaths``, ``outputFormat``, ``newFormat``, ``autoPreviews``, ``frameRange``,
-  ``lockRange``, ``frameRate``, ``gpuRendering``, ``natron25AlphaToColor``;
+  ``lockRange``, ``frameRate``, ``gpuRendering``;
 - *Views*: ``viewsList``, ``setupForStereo``;
 - *Layers*: ``defaultLayers``, which is not available from Python (``getProjectParam()`` returns
   ``None``): add a layer with ``app.addProjectLayer()`` instead (see :ref:`projectSettings-layers`);
@@ -28,6 +28,17 @@ The script names of the project settings, by tab of the panel:
   ``creationDate``, ``lastSaveDate``, ``comments``;
 - *Python*: the project callbacks, ``afterProjectLoad``, ``beforeProjectSave``,
   ``beforeProjectClose``, ``afterNodeCreated`` and ``beforeNodeRemoval`` (see :ref:`callbacks`).
+
+The setting ``natron25AlphaToColor`` (:ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>`)
+is on in a project saved by Natron 2.5 or earlier, and off in a new project; a script turns it on with
+``app.getProjectParam("natron25AlphaToColor").set(True)``, and the project saves it while it is on.
+The panel shows it only in a project that opened with it on (saved by Natron 2.5 or earlier, or
+saved by Natron 2.6 while it was on), until the project is closed or reset;
+``app.getProjectParam("natron25AlphaToColor").getIsVisible()`` tells whether it is shown.
+
+A project doesn't save whether a project setting is shown (``Param.setVisible()``): a script that
+hides one hides it again after each load, from a callback such as ``afterProjectLoad``; resetting
+the value of a setting keeps it shown or hidden.
 
 The tooltip of each parameter in the panel shows its script name. The project settings are also
 declared as attributes of the project, e.g. ``app.frameRange``.
