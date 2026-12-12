@@ -30,6 +30,12 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h" // PLUGINID_OFX_ROTO
+#include "Engine/Node.h"
+#include "Engine/Project.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -88,4 +94,31 @@ TEST(PyParamDefault, SetAndRestoreOutOfRange)
         "    del g\n";
     std::string error, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+}
+
+// A Double of more than 3 dimensions (Roto's Extra Matrix) must wrap as DoubleParam so getParam /
+// saveProjectAsPython can read and set each coefficient (#2456).
+TEST(PyParamDefault, ExtraMatrixNineDimensions)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    CreateNodeArgs args( PLUGINID_NATRON_ROTO, app->getProject() );
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    const std::string a = app->getAppIDString();
+    const std::string script =
+        "n = " + a + ".getNode('" + node->getScriptName_mt_safe() + "')\n"
+        "p = n.getParam('extraMatrix')\n"
+        "assert p is not None, 'extraMatrix must wrap as a Param'\n"
+        "assert p.getNumDimensions() == 9, p.getNumDimensions()\n"
+        "p.setValue(2., 0)\n"
+        "assert abs(p.getValue(0) - 2.) < 1e-12, p.getValue(0)\n"
+        "p.setValue(1., 0)\n"
+        "del p, n\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
