@@ -29,6 +29,28 @@ set -euo pipefail
 
 usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
 SOURCES_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
+
+# Upload FILE to release TAG as basename(FILE) without --clobber (#2440): upload under a
+# temporary name, delete the existing asset of that name if any, then rename the temporary
+# asset with the releases API. A failed upload therefore never removes the previous asset.
+release_upload_replace() {
+    local tag=$1 file=$2
+    local name=$(basename "$file")
+    local tmpname="${name}.uploading.$$"
+    local dir id
+    dir=$(mktemp -d)
+    cp "$file" "$dir/$tmpname"
+    gh release upload "$tag" "$dir/$tmpname"
+    rm -rf "$dir"
+    if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF -- "$name"; then
+        gh release delete-asset "$tag" "$name" -y
+    fi
+    id=$(gh api "repos/{owner}/{repo}/releases/tags/${tag}" \
+        --jq ".assets[] | select(.name == \"$tmpname\") | .id")
+    [ -n "$id" ] || { echo "Error: uploaded $tmpname on $tag but cannot find its asset id" >&2; exit 1; }
+    gh api --method PATCH "repos/{owner}/{repo}/releases/assets/$id" -f name="$name" > /dev/null
+}
+
 build_name=
 if [ "${1:-}" = -r ]; then
     [ $# -ge 5 ] || usage
@@ -52,7 +74,9 @@ if [ -z "$build_name" ]; then
             --notes "Natron $tag (pre-release). Source code: SOURCES.txt in each package, and $SOURCES_URL/Natron-$commit/" ||
             gh release view "$tag" > /dev/null
     fi
-    gh release upload "$tag" --clobber "$@"
+    for f in "$@"; do
+        release_upload_replace "$tag" "$f"
+    done
     exit 0
 fi
 
@@ -98,7 +122,9 @@ if ! gh release view "$tag" > /dev/null 2>&1 &&
     printf '  gh release create %q --prerelease --title %q --notes %q -R %q\n' "$tag" "$title" "$notes" "$repo" >&2
     exit 1
 fi
-gh release upload "$tag" --clobber "${files[@]}"
+for f in "${files[@]}"; do
+    release_upload_replace "$tag" "$f"
+done
 if [ "$failures" = false ]; then
     assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
     for asset in "$name-tests-failures.zip" "$name-tests-failures.zip.sha256"; do

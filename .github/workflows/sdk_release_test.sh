@@ -237,12 +237,22 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/gh" <<'GH'
 #!/bin/bash
 echo "gh $*" >> "$FAKE_GH_LOG"
-case "$1 $2" in
-"release view") [ -e "$FAKE_GH_LOG.created" ] ;;
-"release create")
-    # race: another job creates the release first, so this create fails
-    [ "$FAKE_GH_CREATE" = fail ] || touch "$FAKE_GH_LOG.created"
-    [ "$FAKE_GH_CREATE" = ok ] ;;
+case $1 in
+release)
+    case $2 in
+    view) [ -e "$FAKE_GH_LOG.created" ] ;;
+    create)
+        # race: another job creates the release first, so this create fails
+        [ "$FAKE_GH_CREATE" = fail ] || touch "$FAKE_GH_LOG.created"
+        [ "$FAKE_GH_CREATE" = ok ] ;;
+    upload|delete-asset) ;;
+    esac
+    ;;
+api)
+    # release_upload_replace (#2440): asset id lookup (--jq) or PATCH rename
+    if [ "$2" = --method ]; then exit 0; fi
+    echo 42
+    ;;
 esac
 GH
 chmod +x "$tmp/bin/gh"
@@ -256,8 +266,8 @@ rm -f "$tmp/gh.log"*
 upload ok > /dev/null
 check "upload: a missing release is created without --target, then the asset is uploaded" \
     "gh release create natron_testing --prerelease --title natron_testing
-gh release upload natron_testing --clobber $tmp/pkg.tar.xz" \
-    "$(grep -E '^gh release (create|upload)' "$tmp/gh.log" | sed 's/ --notes .*//' | head -2)"
+gh release upload natron_testing" \
+    "$(grep -E '^gh release (create|upload)' "$tmp/gh.log" | sed 's/ --notes .*//;s/ [^ ]*\.uploading\.[0-9][^ ]*//' | head -2)"
 rm -f "$tmp/gh.log"*
 check "upload: a release that can't be created stops the upload, with the command to create it" "Error: cannot create the release natron_testing of O/R: create it by hand, then run this again:
   gh release create natron_testing --prerelease --title natron_testing --notes Kept\\ 30\\ days\\;\\ the\\ 2\\ newest\\ of\\ each\\ platform\\ and\\ architecture\\ are\\ always\\ kept. -R O/R

@@ -78,6 +78,28 @@ iso_date() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || date -u -r "$1
 
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
+# Upload FILE to release TAG as basename(FILE) without --clobber (#2440): upload under a
+# temporary name, delete the existing asset of that name if any, then rename the temporary
+# asset with the releases API. A failed upload therefore never removes the previous asset.
+# NAME overrides the release asset name (default: basename of FILE).
+release_upload_replace() {
+    local tag=$1 file=$2
+    local name=${3:-$(basename "$file")}
+    local tmpname="${name}.uploading.$$"
+    local dir id
+    dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_upload.XXXXXX")
+    cp "$file" "$dir/$tmpname"
+    gh release upload "$tag" "$dir/$tmpname"
+    rm -rf "$dir"
+    if assets "$tag" | awk '{print $2}' | grep -xF -- "$name" > /dev/null; then
+        gh release delete-asset "$tag" "$name" -y
+    fi
+    id=$(gh api "repos/{owner}/{repo}/releases/tags/${tag}" \
+        --jq ".assets[] | select(.name == \"$tmpname\") | .id")
+    [ -n "$id" ] || { echo "Error: uploaded $tmpname on $tag but cannot find its asset id" >&2; exit 1; }
+    gh api --method PATCH "repos/{owner}/{repo}/releases/assets/$id" -f name="$name" > /dev/null
+}
+
 # The archives of the "<date> <name>" lines on stdin, with $1 the ERE of the ids and the other
 # arguments the PREFIXes. With ASSETS=1, "<ID> <name>" for each asset of an archive; else one
 # "<date> <ID> <complete: yes or no> <PREFIX>" line per archive, newest first. The lines that
@@ -178,14 +200,15 @@ upload)
             files=$src
         fi
         # the archive first, its .sha256 last (and an earlier one deleted first): find then sees
-        # only complete archives
-        # (grep without -q reads the whole list: no SIGPIPE under pipefail)
+        # only complete archives. Replace without --clobber (#2440): a failed upload keeps the
+        # previous asset. (grep without -q reads the whole list: no SIGPIPE under pipefail)
         if assets "$tag" | awk '{print $2}' | grep -xF -- "$asset.sha256" > /dev/null; then
             gh release delete-asset "$tag" "$asset.sha256" -y
         fi
-        # shellcheck disable=SC2086 # one path per line, without spaces (mktemp, asset names)
-        gh release upload "$tag" --clobber $files
-        gh release upload "$tag" --clobber "$out/$asset.sha256"
+        for u in $files; do
+            release_upload_replace "$tag" "$u" "$(basename "$u")"
+        done
+        release_upload_replace "$tag" "$out/$asset.sha256" "$asset.sha256"
         # the parts (or the whole file) of an earlier upload of the same name that this one doesn't have
         uploaded=$(for u in $files; do basename "$u"; done)
         assets "$tag" | awk '{print $2}' | while read -r a; do
