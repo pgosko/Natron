@@ -39,6 +39,11 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// MinGW with -DUNICODE may omit the A forms; CreateProcessA needs an ANSI env block (#2766).
+extern "C" {
+LPCH WINAPI GetEnvironmentStringsA(void);
+BOOL WINAPI FreeEnvironmentStringsA(LPCH);
+}
 #else
 #include <sys/wait.h> // WIFEXITED
 #include <unistd.h> // getpid
