@@ -311,10 +311,13 @@ TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
     const QByteArray pythonPath = qgetenv("PYTHONPATH");
     qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + pathSep + pythonPath );
     const std::string nativePath = QDir::toNativeSeparators(path).toStdString();
-    // CreateProcess has no shell: invoke cmd to append PYTHONPATH (or (unset)) to the file
+    // CreateProcess has no shell: invoke cmd to append PYTHONPATH (or (unset)) to the file.
+    // One quoted path (as appendPidCommand): CreateProcess mangles multiple quoted strings.
+    // Escape parentheses in "(unset)" so they are not the else-block delimiters. A space before
+    // ">>": cmd would read "4>>" as a handle redirection if the path ever ended in a digit.
     const std::string command =
-        "cmd.exe /d /c if defined PYTHONPATH (>>\"" + nativePath + "\" echo %PYTHONPATH%) else (>>\""
-        + nativePath + "\" echo (unset))";
+        "cmd.exe /d /c (if defined PYTHONPATH (echo %PYTHONPATH%) else (echo ^(unset^))) >> \""
+        + nativePath + "\"";
 #else
     const std::string userDir = "/tmp/it's a dir";
     const char pathSep = ':';

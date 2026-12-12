@@ -188,6 +188,11 @@ TEST_F(KnobInvalidExpressionTest, InvalidExpressionIsNotExecuted)
     EXPECT_FALSE( from->isExpressionValid(0, &error) ) << error;
     EXPECT_TRUE( isListed(from) );
 
+    // validateExpression's trial run may execute side effects once before failing; clear them so
+    // we only assert that getValueAtTime does not run the stored raw text (#2758).
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestExprCounter[:] = []\n", &error, 0) ) << error;
+
     testing::internal::CaptureStderr();
     const double value = from->getValueAtTime(1.);
     const std::string errOutput = testing::internal::GetCapturedStderr();
