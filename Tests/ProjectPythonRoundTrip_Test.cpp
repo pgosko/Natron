@@ -51,6 +51,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -1364,4 +1365,57 @@ TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
                      ".setViewerWithoutGui('Viewer1', {0: 'Dot2', 1: ''}):\n    raise RuntimeError('no Viewer1')\n", &err, &output) ) << err;
     const std::map<std::string, std::string> dot2 = { { "1", "Dot2" } };
     EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
+}
+
+// A Group parameter linked to another parameter of the same Group must export through the Group's variable
+// in that scope (e.g. groupgroupgroup for Outer/Inner under the project), not the parent-prefixed child
+// name (groupgroupInner), which raises NameError when the nested Group's own links run (#2487).
+TEST(ProjectPythonRoundTrip, GroupSelfLinkUsesGroupVariable)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    NodePtr outer = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(outer) );
+    outer->setScriptName("Outer");
+    NodeGroupPtr outerGroup = std::dynamic_pointer_cast<NodeGroup>( outer->getEffectInstance() );
+    ASSERT_TRUE( bool(outerGroup) );
+
+    NodePtr inner = NatronTest::createNode(PLUGINID_NATRON_GROUP, outerGroup, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(inner) );
+    inner->setScriptName("Inner");
+
+    const std::string a = app->getAppIDString();
+    const std::string script =
+        "g = " + a + ".Outer.Inner\n"
+        "master = g.createDoubleParam('natronTestMaster', 'Master')\n"
+        "master.setValue(3.)\n"
+        "follower = g.createDoubleParam('natronTestFollower', 'Follower')\n"
+        "follower.slaveTo(master, 0, 0)\n"
+        "g.refreshUserParamsGUI()\n"
+        "del g, master, follower\n";
+    std::string error, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( saveAndLoad(dir, "selflink.py", eProjectFileFormatPython) );
+
+    const QByteArray py = NatronTest::readFile( dir + QString::fromUtf8("selflink.py") );
+    // Outer is under project "group", Inner under Outer: the in-scope variable is groupgroupgroup
+    // (groupgroupgroup = groupgroupInner). Not the parent-prefixed child name (#2487).
+    EXPECT_TRUE( py.contains("slaveTo(groupgroupgroup.getParam(\"natronTestMaster\")") ) << py.constData();
+    EXPECT_FALSE( py.contains("slaveTo(groupInner.getParam") ) << py.constData();
+    EXPECT_FALSE( py.contains("slaveTo(groupgroupInner.getParam") ) << py.constData();
+    EXPECT_FALSE( py.contains("slaveTo(groupgroup.getParam(\"natronTestMaster\")") ) << py.constData();
+
+    NodePtr loadedInner = project->getNodeByFullySpecifiedName("Outer.Inner");
+    ASSERT_TRUE( bool(loadedInner) );
+    KnobDoublePtr follower = std::dynamic_pointer_cast<KnobDouble>( loadedInner->getKnobByName("natronTestFollower") );
+    ASSERT_TRUE( bool(follower) );
+    EXPECT_TRUE( bool(follower->getMaster(0).second) );
+    EXPECT_DOUBLE_EQ( 3., follower->getValue(0) );
 }

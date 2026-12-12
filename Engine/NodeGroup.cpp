@@ -3419,7 +3419,11 @@ exportKnobLinks(int indentLevel,
                 throw std::logic_error("exportKnobLinks");
             }
             QString aliasName;
-            if ( groupNode && aliasHolder == groupNode->getEffectInstance().get() ) {
+            // A link to this node itself: use nodeName (the variable in this scope). For a nested Group that is
+            // not the script name with the parent prefix, which may not exist when the Group's own links run (#2487).
+            if ( aliasHolder == node->getEffectInstance().get() ) {
+                aliasName = nodeName;
+            } else if ( groupNode && aliasHolder == groupNode->getEffectInstance().get() ) {
                 aliasName = groupName;
             } else {
                 aliasName = groupName + QString::fromUtf8( aliasHolder->getNode()->getScriptName_mt_safe().c_str() );
@@ -3457,7 +3461,10 @@ exportKnobLinks(int indentLevel,
                         throw std::logic_error("exportKnobLinks");
                     }
                     QString masterName;
-                    if ( groupNode && masterHolder == groupNode->getEffectInstance().get() ) {
+                    // A link to this node itself: use nodeName (see alias above, #2487)
+                    if ( masterHolder == node->getEffectInstance().get() ) {
+                        masterName = nodeName;
+                    } else if ( groupNode && masterHolder == groupNode->getEffectInstance().get() ) {
                         masterName = groupName;
                     } else {
                         masterName = groupName + QString::fromUtf8( masterHolder->getNode()->getScriptName_mt_safe().c_str() );
@@ -3882,6 +3889,13 @@ exportGroupInternal(int indentLevel,
             WRITE_INDENT(indentLevel); WRITE_STRING( nodeQualifiedName + QString::fromUtf8(".setCloneOf(") + groupName +
                                                      QString::fromUtf8( cloneOriginal->getScriptName_mt_safe().c_str() ) + QLatin1Char(')') );
             hasExported = true;
+        }
+        // A nested Group's own links are written at the end of its exportGroupInternal with the
+        // in-scope groupName (e.g. groupgroupgroup), not the parent-prefixed child name
+        // (groupgroupInner), which raised NameError when those links ran (#2487). PyPlugs are
+        // not recursed into, so their links still go through this path.
+        if ( (*it)->isEffectGroup() && !(*it)->isPyPlug() ) {
+            continue;
         }
         if ( exportKnobLinks(indentLevel, groupNode, *it, groupName, nodeQualifiedName, ts, cloneOriginal) ) {
             hasExported = true;
