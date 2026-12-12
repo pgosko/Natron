@@ -290,10 +290,10 @@ TEST(DebuggerBacktrace, AbortDuringPrintDoesNotDeadlock)
 }
 #endif
 
-#ifndef _WIN32
 // The command has PYTHONPATH without the directories of the bundled Python, also in a death test, which the parent
-// started with the PYTHONPATH that it set up, and with the directories of the user, quoted: the Python of the gdb of
-// Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11)
+// started with the PYTHONPATH that it set up, and with the directories of the user: the Python of the gdb of
+// Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11).
+// On Windows, CreateProcess gets the same filtered environment (#2766).
 TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
 {
     std::string expected;
@@ -305,10 +305,23 @@ TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
     const QString& path = pathFile.path();
     ASSERT_FALSE( path.isEmpty() );
     // a directory of the user, before the bundled ones of this process (the child drops those)
-    const std::string userDir = "/tmp/it's a dir";
+#ifdef _WIN32
+    const std::string userDir = "C:\\tmp\\natron-test-pythonpath-dir";
+    const char pathSep = ';';
     const QByteArray pythonPath = qgetenv("PYTHONPATH");
-    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + ':' + pythonPath );
+    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + pathSep + pythonPath );
+    const std::string nativePath = QDir::toNativeSeparators(path).toStdString();
+    // CreateProcess has no shell: invoke cmd to append PYTHONPATH (or (unset)) to the file
+    const std::string command =
+        "cmd.exe /d /c if defined PYTHONPATH (>>\"" + nativePath + "\" echo %PYTHONPATH%) else (>>\""
+        + nativePath + "\" echo (unset))";
+#else
+    const std::string userDir = "/tmp/it's a dir";
+    const char pathSep = ':';
+    const QByteArray pythonPath = qgetenv("PYTHONPATH");
+    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + pathSep + pythonPath );
     const std::string command = "printf '%s\\n' \"${PYTHONPATH-(unset)}\" >> '" + path.toStdString() + "'";
+#endif
     EXPECT_EXIT( {
         DebuggerBacktrace::install(command);
         DebuggerBacktrace::print("a test");
@@ -317,9 +330,8 @@ TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
     qputenv("PYTHONPATH", pythonPath);
     const QStringList lines = linesOf(path);
     ASSERT_EQ( 1, lines.size() ) << lines.join( QString::fromUtf8(", ") ).toStdString();
-    EXPECT_EQ( expected.empty() ? userDir : userDir + ':' + expected, lines[0].toStdString() );
+    EXPECT_EQ( expected.empty() ? userDir : userDir + pathSep + expected, lines[0].toStdString() );
 }
-#endif
 
 // With the gdb command of the soak test: gdb attaches to the process that aborts on a thread (on Linux, with ptrace_scope
 // 1 too), prints the frames of that thread, and the process still aborts
