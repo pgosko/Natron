@@ -459,6 +459,21 @@ Plugin::setActivated(bool b)
 }
 
 void
+Plugin::replaceRegistration(const QString& resourcesPath,
+                            const QStringList& groups,
+                            const QString& pluginLabel,
+                            const QString& pluginIconPath,
+                            const QStringList& groupIconPath)
+{
+    _resourcesPath = resourcesPath.isEmpty() ? QLatin1String(":/Resources/") : resourcesPath;
+    _grouping = groups;
+    _label = pluginLabel;
+    _iconFilePath = pluginIconPath;
+    _groupIconFilePath = groupIconPath;
+    setActivated(true);
+}
+
+void
 PluginGroupNode::tryAddChild(const PluginGroupNodePtr& plugin)
 {
     for (std::list<PluginGroupNodePtr>::iterator it = _children.begin(); it != _children.end(); ++it) {

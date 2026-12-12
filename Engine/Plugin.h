@@ -416,6 +416,14 @@ public:
     bool isActivated() const;
     void setActivated(bool b);
 
+    // Refresh label/icons/grouping/resources of an already-registered plug-in of the same
+    // ID and version (e.g. a PyPlug registered again after deactivate, #2443).
+    void replaceRegistration(const QString& resourcesPath,
+                             const QStringList& groups,
+                             const QString& pluginLabel,
+                             const QString& pluginIconPath,
+                             const QStringList& groupIconPath);
+
     bool isOpenGLEnabled() const;
     void setOpenGLEnabled(bool b);
 

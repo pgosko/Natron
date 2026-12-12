@@ -2336,7 +2336,23 @@ AppManager::registerPlugin(const QString& resourcesPath,
 
     PluginsMap::iterator found = _imp->_plugins.find(stdID);
     if ( found != _imp->_plugins.end() ) {
-        found->second.insert(plugin);
+        // PluginVersionsOrdered compares by major.minor only: a second insert with the same
+        // version is a no-op and would leave the caller holding an orphan Plugin* while
+        // getPluginBinary() still returns the old (often deactivated) one (#2443).
+        std::pair<PluginVersionsOrdered::iterator, bool> inserted = found->second.insert(plugin);
+        if (!inserted.second) {
+            Plugin* existing = *inserted.first;
+            existing->replaceRegistration(resourcesPath, groups, pluginLabel, pluginIconPath, groupIconPath);
+#ifdef NATRON_ENABLE_IO_META_NODES
+            if ( ReadNode::isBundledReader( stdID, false ) ||
+                 WriteNode::isBundledWriter( stdID, false ) ) {
+                existing->setForInternalUseOnly(true);
+            }
+#endif
+            delete plugin;
+
+            return existing;
+        }
     } else {
         PluginVersionsOrdered set;
         set.insert(plugin);
