@@ -1084,7 +1084,8 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 
             return new Int3DParam(isInt);
         default:
-            break;
+            // Other dimensions: IntParam's getValue(dimension)/setValue(value, dimension) (#2456)
+            return new IntParam(isInt);
         }
     } else if (isDouble) {
         switch (dims) {
@@ -1098,7 +1099,8 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 
             return new Double3DParam(isDouble);
         default:
-            break;
+            // e.g. Roto's 9-dim Extra Matrix: DoubleParam's getValue/setValue(dim) (#2456)
+            return new DoubleParam(isDouble);
         }
     } else if (isBool) {
         return new BooleanParam(isBool);
