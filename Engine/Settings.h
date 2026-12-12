@@ -336,6 +336,9 @@ public:
 
     bool isNodeGraphAntiAliasingEnabled() const;
 
+    // Curved (cubic) node-graph connections instead of straight lines
+    bool isNodeGraphCurvedConnectionsEnabled() const;
+
     void getSunkenColor(double* r, double* g, double* b) const;
     void getBaseColor(double* r, double* g, double* b) const;
     void getRaisedColor(double* r, double* g, double* b) const;
@@ -621,6 +624,7 @@ private:
     KnobBoolPtr _useInputAForMergeAutoConnect;
     KnobBoolPtr _usePluginIconsInNodeGraph;
     KnobBoolPtr _useAntiAliasing;
+    KnobBoolPtr _curvedConnections;
 
     // Plugins
     KnobPagePtr _pluginsTab;
