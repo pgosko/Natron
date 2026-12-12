@@ -27,7 +27,10 @@
 
 #include <algorithm> // std::any_of
 #include <cassert>
+#include <sstream>
 #include <stdexcept>
+
+#include <QtCore/QDebug>
 
 #include "Engine/AppInstance.h"
 #include "Engine/Knob.h"
@@ -249,6 +252,63 @@ NodeSerialization::hasKnob(const std::string& knobName) const
     return std::any_of( _knobsValues.begin(), _knobsValues.end(), [&knobName](const KnobSerializationPtr& knob) {
         return knob->getName() == knobName;
     } );
+}
+
+NodeSerializationPtr
+copyNodeSerialization(const NodeSerialization& serialization)
+{
+    // Round-trip through the XML archive so KnobSerialization holds detached knobs with the values
+    // at this moment (see copyKnobSerializations()). xml_oarchive must be destroyed before ss.str().
+    std::string xml;
+    try {
+        std::ostringstream ss;
+        {
+            boost::archive::xml_oarchive oArchive(ss);
+            oArchive << boost::serialization::make_nvp("Node", serialization);
+        }
+        xml = ss.str();
+    } catch (...) {
+        assert(false);
+
+        return NodeSerializationPtr();
+    }
+
+    NodeSerializationPtr copy = std::make_shared<NodeSerialization>();
+    try {
+        std::istringstream is(xml);
+        {
+            boost::archive::xml_iarchive iArchive(is);
+            iArchive >> boost::serialization::make_nvp("Node", *copy);
+        }
+    } catch (const std::exception& e) {
+        qDebug() << e.what();
+        assert(false);
+
+        return NodeSerializationPtr();
+    } catch (...) {
+        assert(false);
+
+        return NodeSerializationPtr();
+    }
+
+    return copy;
+}
+
+std::list<NodeSerializationPtr>
+copyNodeSerializations(const std::list<NodeSerializationPtr>& serializations)
+{
+    std::list<NodeSerializationPtr> copy;
+    for (std::list<NodeSerializationPtr>::const_iterator it = serializations.begin(); it != serializations.end(); ++it) {
+        if (!*it) {
+            continue;
+        }
+        NodeSerializationPtr detached = copyNodeSerialization(**it);
+        if (detached) {
+            copy.push_back(detached);
+        }
+    }
+
+    return copy;
 }
 
 NATRON_NAMESPACE_EXIT
