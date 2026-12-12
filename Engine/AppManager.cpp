@@ -2338,17 +2338,21 @@ AppManager::registerPlugin(const QString& resourcesPath,
     if ( found != _imp->_plugins.end() ) {
         // PluginVersionsOrdered compares by major.minor only: a second insert with the same
         // version is a no-op and would leave the caller holding an orphan Plugin* while
-        // getPluginBinary() still returns the old (often deactivated) one (#2443).
+        // getPluginBinary() still returns the old entry (#2443).
         std::pair<PluginVersionsOrdered::iterator, bool> inserted = found->second.insert(plugin);
         if (!inserted.second) {
             Plugin* existing = *inserted.first;
-            existing->replaceRegistration(resourcesPath, groups, pluginLabel, pluginIconPath, groupIconPath);
+            // Only refresh a deactivated entry (tests / reload after Cleanup). An active one
+            // must keep first-wins (e.g. NATRON_PLUGIN_PATH override before a bundled PyPlug).
+            if ( !existing->isActivated() ) {
+                existing->replaceRegistration(resourcesPath, groups, pluginLabel, pluginIconPath, groupIconPath);
 #ifdef NATRON_ENABLE_IO_META_NODES
-            if ( ReadNode::isBundledReader( stdID, false ) ||
-                 WriteNode::isBundledWriter( stdID, false ) ) {
-                existing->setForInternalUseOnly(true);
-            }
+                if ( ReadNode::isBundledReader( stdID, false ) ||
+                     WriteNode::isBundledWriter( stdID, false ) ) {
+                    existing->setForInternalUseOnly(true);
+                }
 #endif
+            }
             delete plugin;
 
             return existing;
