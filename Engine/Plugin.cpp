@@ -342,14 +342,14 @@ Plugin::setOpenGLEnabled(bool b)
 bool
 Plugin::isGPUApiEnabled(GPUApi api) const
 {
-    return _gpuApiEnabled[static_cast<int>(api)];
+    return _gpuApiEnabled[static_cast<int>(api)].load();
 }
 
 void
 Plugin::setGPUApiEnabled(GPUApi api,
                          bool b)
 {
-    _gpuApiEnabled[static_cast<int>(api)] = b;
+    _gpuApiEnabled[static_cast<int>(api)].store(b);
 }
 
 void
@@ -404,7 +404,9 @@ Plugin::restoreDefaultFlags()
     _activated = !_isDeprecated;
     _renderScaleEnabled = true;
     _multiThreadingEnabled = true;
-    _gpuApiEnabled.fill(true);
+    for (std::atomic<bool>& enabled : _gpuApiEnabled) {
+        enabled.store(true);
+    }
 }
 
 void
