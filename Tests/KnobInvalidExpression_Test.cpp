@@ -168,3 +168,50 @@ TEST_F(KnobInvalidExpressionTest, FailedEvaluationIsInvalidWithMessage)
     from->clearExpression(0, true);
     NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestBroken\n", &error, 0);
 }
+
+// An expression that fails validateExpression() with failIfInvalid false (project load, deleted node)
+// must not be run as rawText(time, view) (#2758): that SyntaxWarns and can call a trailing callable.
+TEST_F(KnobInvalidExpressionTest, InvalidExpressionIsNotExecuted)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( knob("doubleFrom") );
+    ASSERT_TRUE( bool(from) );
+
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestExprCounter = []\n", &error, 0) ) << error;
+
+    // NameError on missingNode: validateExpression throws; failIfInvalid false keeps the raw text.
+    from->setExpression(0, "natronTestExprCounter.append(1) or missingNode2758.x.get()", false /*hasRetVariable*/, false /*failIfInvalid*/);
+    EXPECT_FALSE( from->isExpressionValid(0, &error) ) << error;
+    EXPECT_TRUE( isListed(from) );
+
+    testing::internal::CaptureStderr();
+    const double value = from->getValueAtTime(1.);
+    const std::string errOutput = testing::internal::GetCapturedStderr();
+    Q_UNUSED(value);
+
+    // The side-effect list must stay empty: executeExpression must not run the raw text.
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestExprCounterLen = len(natronTestExprCounter)\n", &error, 0) ) << error;
+    long counterLen = -1;
+    {
+        PythonGILLocker pgl;
+        PyObject* lenObj = PyObject_GetAttrString(NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule(),
+                                                  "natronTestExprCounterLen"); // new ref
+        ASSERT_TRUE(lenObj != nullptr);
+        counterLen = PyLong_AsLong(lenObj);
+        Py_XDECREF(lenObj);
+        PyErr_Clear();
+    }
+    EXPECT_EQ( 0L, counterLen ) << "invalid expression was executed";
+
+    // No SyntaxWarning from appending "(time, view)" to an infix expression
+    EXPECT_EQ( std::string::npos, errOutput.find("SyntaxWarning") ) << errOutput;
+
+    from->clearExpression(0, true);
+    NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+        "del natronTestExprCounter, natronTestExprCounterLen\n", &error, 0);
+}
