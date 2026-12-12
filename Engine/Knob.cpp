@@ -3518,9 +3518,21 @@ KnobHelper::executeExpression(double time,
                               std::string* error) const
 {
     std::string expr;
+    std::string exprInvalid;
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         expr = _imp->expressions[dimension].expression;
+        exprInvalid = _imp->expressions[dimension].exprInvalid;
+    }
+    // An invalid expression stores the user's raw text as `expression` (#2758). Do not append
+    // "(time, view)" and run it: that can SyntaxWarn, call a trailing callable wrongly, or run
+    // side effects on every evaluation.
+    if ( !exprInvalid.empty() ) {
+        if (error) {
+            *error = exprInvalid;
+        }
+
+        return false;
     }
     std::stringstream ss;
 
