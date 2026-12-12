@@ -1489,6 +1489,12 @@ Settings::initializeKnobsNodeGraph()
                                                       "for auto-connection. Shuffle ignores this setting: it connects the input it outputs by default (B). "
                                                       "When the node is disabled, B is always output, whether this is checked or not.") );
     _nodegraphTab->addKnob(_useInputAForMergeAutoConnect);
+
+    _curvedConnections = AppManager::createKnob<KnobBool>( this, tr("Curved connections") );
+    _curvedConnections->setName("curvedConnections");
+    _curvedConnections->setHintToolTip( tr("When checked, node connections are drawn as smooth cubic curves "
+                                           "(Houdini-style). When unchecked, connections are straight lines.") );
+    _nodegraphTab->addKnob(_curvedConnections);
 } // Settings::initializeKnobsNodeGraph
 
 void
@@ -1844,6 +1850,7 @@ Settings::setDefaultValues()
     _useInputAForMergeAutoConnect->setDefaultValue(true);
     _usePluginIconsInNodeGraph->setDefaultValue(true);
     _useAntiAliasing->setDefaultValue(true);
+    _curvedConnections->setDefaultValue(true);
 
     // Plugins
     _extraPluginPaths->setDefaultValue("", 0);
@@ -3796,6 +3803,12 @@ bool
 Settings::isNodeGraphAntiAliasingEnabled() const
 {
     return _useAntiAliasing->getValue();
+}
+
+bool
+Settings::isNodeGraphCurvedConnectionsEnabled() const
+{
+    return _curvedConnections->getValue();
 }
 
 void

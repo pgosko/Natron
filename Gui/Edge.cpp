@@ -31,6 +31,8 @@
 
 #include <QSize>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPainterPathStroker>
 #include <QApplication>
 #include <QGraphicsScene>
 
@@ -63,6 +65,32 @@
 #define kGraphicalContainerOffset 10
 
 NATRON_NAMESPACE_ENTER
+
+namespace {
+bool
+useCurvedConnections()
+{
+    return appPTR->getCurrentSettings()->isNodeGraphCurvedConnectionsEnabled();
+}
+
+// Vertical-graph cubic (Houdini/Nuke style): handles share each endpoint's X
+// and meet at mid Y so the cable eases out of the output and into the input.
+QPainterPath
+curvedConnectionPath(const QPointF& from,
+                     const QPointF& to)
+{
+    QPainterPath path;
+
+    path.moveTo(from);
+    const qreal dy = to.y() - from.y();
+    path.cubicTo( QPointF( from.x(), from.y() + dy * 0.5 ),
+                  QPointF( to.x(), to.y() - dy * 0.5 ),
+                  to );
+
+    return path;
+}
+
+} // namespace
 
 struct EdgePrivate
 {
@@ -466,10 +494,17 @@ Edge::initLine()
 
 
     QPointF srcpt;
+    const bool curved = useCurvedConnections();
 
     if (source && dest) {
         /// This is a connected edge, either input or output
-        srcpt = sourceBBOX.center();
+        if (curved) {
+            // Attach to output (bottom) / input (top) like Houdini vertical graphs
+            srcpt = QPointF( sourceBBOX.center().x(), sourceBBOX.bottom() );
+            dst = QPointF( destBBOX.center().x(), destBBOX.top() );
+        } else {
+            srcpt = sourceBBOX.center();
+        }
         setLine( dst.x(), dst.y(), srcpt.x(), srcpt.y() );
     } else if (!source && dest) {
         /// The edge is an input edge which is unconnected
@@ -485,7 +520,11 @@ Edge::initLine()
     bool foundDstIntersection = false;
     QPointF dstIntersection;
 
-    if (dest) {
+    if (source && dest && curved) {
+        // Endpoints already sit on the node borders
+        dstIntersection = line().p1();
+        foundDstIntersection = true;
+    } else if (dest) {
         for (int i = 0; i < 4; ++i) {
             QLineF::IntersectionType type = dstEdges[i].intersects(line(), &dstIntersection);
 
@@ -500,7 +539,10 @@ Edge::initLine()
     if (source && dest) {
         QPointF srcInteresect;
         bool foundSrcIntersection = false;
-        if (foundDstIntersection) {
+        if (curved) {
+            srcInteresect = line().p2();
+            foundSrcIntersection = true;
+        } else if (foundDstIntersection) {
             ///Find the intersection with the source bbox
             for (int i = 0; i < 4; ++i) {
                 QLineF::IntersectionType type = srcEdges[i].intersects(line(), &srcInteresect);
@@ -592,10 +634,15 @@ Edge::initLine()
 
 
     ///This is the angle the edge forms with the X axis
-    qreal a = std::acos(line().dx() / length);
-
-    if (line().dy() < 0) {
-        a = 2 * M_PI - a;
+    ///For curved connections the cubic starts with a vertical tangent, so orient the arrow that way.
+    qreal a;
+    if (curved && source && dest) {
+        a = (line().dy() < 0) ? -M_PI_2 : M_PI_2;
+    } else {
+        a = std::acos(line().dx() / length);
+        if (line().dy() < 0) {
+            a = 2 * M_PI - a;
+        }
     }
 
     QPointF arrowIntersect;
@@ -625,7 +672,15 @@ Edge::initLine()
 QPainterPath
 Edge::shape() const
 {
-    QPainterPath path = QGraphicsLineItem::shape();
+    QPainterPath path;
+
+    if ( useCurvedConnections() && (line().length() >= EDGE_LENGTH_MIN) ) {
+        QPainterPathStroker stroker;
+        stroker.setWidth(kGraphicalContainerOffset * 2);
+        path = stroker.createStroke( curvedConnectionPath( line().p1(), line().p2() ) );
+    } else {
+        path = QGraphicsLineItem::shape();
+    }
 
     path.addPolygon(_imp->arrowHead);
 
@@ -675,7 +730,22 @@ dist2ToSegment(const QLineF & line,
 double
 Edge::distance2To(const QPointF &point) const
 {
-    return dist2ToSegment(line(), point);
+    if ( !useCurvedConnections() || (line().length() < EDGE_LENGTH_MIN) ) {
+        return dist2ToSegment(line(), point);
+    }
+
+    // Approximate distance to the cubic by sampling short segments
+    const QPainterPath path = curvedConnectionPath( line().p1(), line().p2() );
+    const int nSamples = 24;
+    QPointF prev = path.pointAtPercent(0.);
+    double minD = dist2(point, prev);
+    for (int i = 1; i <= nSamples; ++i) {
+        const QPointF cur = path.pointAtPercent(double(i) / nSamples);
+        minD = std::min( minD, dist2ToSegment(QLineF(prev, cur), point) );
+        prev = cur;
+    }
+
+    return minD;
 }
 
 bool
@@ -796,8 +866,12 @@ Edge::paint(QPainter *painter,
     myPen.setColor(color);
     painter->setPen(myPen);
 
-
-    painter->drawLine( line() );
+    // Prefer a live curve so toggling the preference repaints without moving nodes
+    if ( useCurvedConnections() && (line().length() >= EDGE_LENGTH_MIN) ) {
+        painter->drawPath( curvedConnectionPath( line().p1(), line().p2() ) );
+    } else {
+        painter->drawLine( line() );
+    }
 
     myPen.setStyle(Qt::SolidLine);
     painter->setPen(myPen);
@@ -957,7 +1031,11 @@ LinkArrow::paint(QPainter *painter,
     myPen.setWidth(_lineWidth);
     painter->setPen(myPen);
     QLineF l = line();
-    painter->drawLine(l);
+    if ( useCurvedConnections() && (l.length() >= EDGE_LENGTH_MIN) ) {
+        painter->drawPath( curvedConnectionPath( l.p1(), l.p2() ) );
+    } else {
+        painter->drawLine(l);
+    }
 
     myPen.setStyle(Qt::SolidLine);
     painter->setPen(myPen);
