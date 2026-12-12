@@ -578,6 +578,34 @@ elseif(NOT NATRON_CUSTOM_BUILD_USER_NAME STREQUAL "")
 endif()
 
 
+# Global/GitVersion.h: generated at build time from git (or packaging -DGIT_COMMIT=..., #2746).
+# The committed Global/GitVersion.h is only a stub (#error); the build tree header is used.
+set(NATRON_GITVERSION_INCLUDE_DIR "${CMAKE_BINARY_DIR}/GitVersion")
+set(NATRON_GITVERSION_OUT "${NATRON_GITVERSION_INCLUDE_DIR}/Global/GitVersion.h")
+set(IO_GIT_COMMIT "" CACHE STRING "openfx-io commit recorded in GitVersion.h (packaging)")
+set(MISC_GIT_COMMIT "" CACHE STRING "openfx-misc commit recorded in GitVersion.h (packaging)")
+set(ARENA_GIT_COMMIT "" CACHE STRING "openfx-arena commit recorded in GitVersion.h (packaging)")
+set(GMIC_GIT_COMMIT "" CACHE STRING "openfx-gmic commit recorded in GitVersion.h (packaging)")
+set(GIT_BRANCH "" CACHE STRING "override GIT_BRANCH in GitVersion.h (packaging; empty: from git)")
+set(GIT_COMMIT "" CACHE STRING "override GIT_COMMIT in GitVersion.h (packaging; empty: from git)")
+add_custom_target(natron_gitversion ALL
+    COMMAND ${CMAKE_COMMAND}
+        "-DNATRON_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DNATRON_GITVERSION_IN=${CMAKE_SOURCE_DIR}/Global/GitVersion.h.in"
+        "-DNATRON_GITVERSION_OUT=${NATRON_GITVERSION_OUT}"
+        "-DGIT_BRANCH=${GIT_BRANCH}"
+        "-DGIT_COMMIT=${GIT_COMMIT}"
+        "-DIO_GIT_COMMIT=${IO_GIT_COMMIT}"
+        "-DMISC_GIT_COMMIT=${MISC_GIT_COMMIT}"
+        "-DARENA_GIT_COMMIT=${ARENA_GIT_COMMIT}"
+        "-DGMIC_GIT_COMMIT=${GMIC_GIT_COMMIT}"
+        -P "${CMAKE_SOURCE_DIR}/cmake/GenerateGitVersion.cmake"
+    BYPRODUCTS "${NATRON_GITVERSION_OUT}"
+    COMMENT "Generating Global/GitVersion.h"
+    VERBATIM)
+# Before the source tree so #include "Global/GitVersion.h" finds the generated header, not the stub.
+include_directories(BEFORE "${NATRON_GITVERSION_INCLUDE_DIR}")
+
 add_subdirectory(Engine)
 
 add_subdirectory(PythonBin)

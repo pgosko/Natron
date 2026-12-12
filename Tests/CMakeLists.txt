@@ -35,6 +35,7 @@ set(Tests_SOURCES
     FailedRoDRender_Test.cpp
     FileSystemModel_Test.cpp
     GenericSchedulerThread_Test.cpp
+    GitVersion_Test.cpp
     GPURender_Test.cpp
     Hash64_Test.cpp
     ImageCache_Test.cpp
@@ -237,6 +238,12 @@ add_test(NAME Tests COMMAND Tests)
 # Tests sets up the fixture (it scans with --clear-openfx-cache and writes the cache), so
 # `ctest -R TestsOfxCache` runs Tests first too.
 add_test(NAME TestsOfxCache COMMAND Tests "--gtest_filter=OfxHostProperties.*:OfxTestPlugin*:OfxPluginObsolete.*:OfxBundlePyPlugs.*")
+# NatronRenderer -v must report this source tree's commit, not the old placeholder (#2746).
+add_test(NAME GitVersionReportsHEAD COMMAND ${CMAKE_COMMAND}
+    "-DRENDERER=$<TARGET_FILE:NatronRenderer>"
+    "-DNATRON_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    -P "${PROJECT_SOURCE_DIR}/cmake/CheckGitVersion.cmake")
+set_tests_properties(GitVersionReportsHEAD PROPERTIES TIMEOUT 120)
 # The caches of both (the same OFX plug-in cache) in the build tree, not in the user's cache directory, which
 # every build of this version shares (#1569). NATRON_DISK_CACHE_PATH, if set, takes precedence (see wmain.cpp).
 set(NATRON_TESTS_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests-cache")
