@@ -3519,15 +3519,19 @@ KnobHelper::executeExpression(double time,
 {
     std::string expr;
     std::string exprInvalid;
+    std::string original;
     {
         std::lock_guard<std::mutex> k(_imp->expressionMutex);
         expr = _imp->expressions[dimension].expression;
         exprInvalid = _imp->expressions[dimension].exprInvalid;
+        original = _imp->expressions[dimension].originalExpression;
     }
-    // An invalid expression stores the user's raw text as `expression` (#2758). Do not append
-    // "(time, view)" and run it: that can SyntaxWarn, call a trailing callable wrongly, or run
-    // side effects on every evaluation.
-    if ( !exprInvalid.empty() ) {
+    // When validateExpression fails with failIfInvalid false, the user's raw text is stored as
+    // `expression` (#2758). Do not append "(time, view)" and run it: that can SyntaxWarn, call a
+    // trailing callable wrongly, or run side effects on every evaluation. A runtime failure
+    // (#1789) still keeps the compiled function name in `expression`; re-evaluate so it can become
+    // valid again once the environment is fixed.
+    if ( !exprInvalid.empty() && (expr == original) ) {
         if (error) {
             *error = exprInvalid;
         }

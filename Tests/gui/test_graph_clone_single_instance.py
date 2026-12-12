@@ -13,10 +13,16 @@ label = node.getLabel()
 check(test_plugin_counter("SingleInstance.live") == 1, "live instances: %d" % test_plugin_counter("SingleInstance.live"))
 
 # A second createNode is refused (Engine path); Clone Nodes must refuse without crashing (GUI path).
+# createNode may show an error dialog in the GUI; dismiss it so it is not "unexpected".
+NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok"])
 second = app.createNode(SINGLE)
 check(second is None, "a second single-instance node was created")
+wait_idle()
 
+# Alt+K: pasteNode shows "Error while creating node", then Clone reports the failed clone.
 NatronGuiTest.clearDialogLog()
+NatronGuiTest.setDialogAnswers(["ok", "ok"])
 app.clearSelection()
 app.selectNode(node, True)
 known = app.getChildren()
@@ -33,3 +39,5 @@ dialogs = NatronGuiTest.getDialogLog()
 check(any(d.get("type") == "dialog" and "could not be cloned" in d.get("text", "").lower() and label in d.get("text", "")
           for d in dialogs),
       "no Clone error dialog after a failed clone: %r" % dialogs)
+check(not any(d.get("type") == "unexpected" for d in dialogs),
+      "unexpected dialogs during clone: %r" % dialogs)
