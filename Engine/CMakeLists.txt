@@ -131,6 +131,7 @@ target_include_directories(NatronEngine
         ../Global
         ${X11_INCLUDE_DIR}
 )
+add_dependencies(NatronEngine natron_gitversion)
 target_include_directories(NatronEngine SYSTEM PRIVATE ../libs/SequenceParsing)
 # bundled third-party code (see NATRON_THIRD_PARTY_NO_WARNINGS)
 set_property(SOURCE ../libs/SequenceParsing/SequenceParsing.cpp
