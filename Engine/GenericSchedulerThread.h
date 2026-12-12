@@ -178,6 +178,14 @@ public:
     bool waitForThreadToQuit_enforce_blocking();
 
     /**
+     * @brief Stop this thread from a most-derived destructor (or an owner that destroys a composed
+     * scheduler), before the derived class is destroyed (#2754). ~GenericSchedulerThread() also quits,
+     * but by then the vptr is GenericSchedulerThread's while the running thread may still call virtuals
+     * (tasksQueueBehaviour, threadLoopOnce).
+     **/
+    void stopThreadBeforeDestruction();
+
+    /**
      * @brief Returns the thread state
      **/
     ThreadStateEnum getThreadState() const;

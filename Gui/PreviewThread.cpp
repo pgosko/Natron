@@ -81,8 +81,8 @@ PreviewThread::PreviewThread()
 
 PreviewThread::~PreviewThread()
 {
-    quitThread(false);
-    waitForThreadToQuit_enforce_blocking();
+    // Stop before ~GenericSchedulerThread(): the running thread still calls this class's virtuals (#2754)
+    stopThreadBeforeDestruction();
 }
 
 void
