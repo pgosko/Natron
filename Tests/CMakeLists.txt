@@ -262,6 +262,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(TestsOpenGLSoftware PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
         FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
         ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
+    # OfxDrawSuite needs a working OpenGL context (GLFunctionsAfterGLInit, OpenGLDrawing, OverlayPlugins): without
+    # NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER they skip under Xvfb/llvmpipe (#2755). Own caches, as TestsOpenGLSoftware.
+    add_test(NAME TestsOfxDrawSuite COMMAND Tests "--gtest_filter=OfxDrawSuite.*")
+    set_tests_properties(TestsOfxDrawSuite PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
+        ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-ofx-draw-suite")
 endif()
 # The OpenCL render tests on a CPU OpenCL device (PoCL on the Linux CI), which Natron doesn't use for rendering otherwise
 # (NATRON_OPENCL_ALLOW_CPU_DEVICE): in the Tests test they are skipped without an OpenCL GPU. As TestsOpenGLSoftware: a
