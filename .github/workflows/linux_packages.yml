@@ -487,9 +487,9 @@ jobs:
 
   test:
     needs: [build_key, package]
-    # each arch whose archive was built, even if the other one failed; on an unchanged week
-    # (package skipped), the natron-weekly build of that key (#2164)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    # only when the archive exists: package succeeded, or was skipped on an unchanged week
+    # (natron-weekly of that key, #2164). A failed package must not start Natron-Tests (#2695).
+    if: ${{ !cancelled() && (needs.package.result == 'success' || (needs.package.result == 'skipped' && needs.build_key.outputs.skip == 'true')) }}
     name: Natron-Tests ${{ matrix.arch }}
     timeout-minutes: 345
     strategy:
@@ -553,8 +553,8 @@ jobs:
   # release job attaches only the Rocky Linux 9 results.
   test_latest:
     needs: [build_key, package]
-    # (as test)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
+    # (as test; #2695)
+    if: ${{ !cancelled() && (needs.package.result == 'success' || (needs.package.result == 'skipped' && needs.build_key.outputs.skip == 'true')) }}
     name: Natron-Tests ${{ matrix.arch }} on ${{ matrix.runner }}
     timeout-minutes: 345
     strategy:
