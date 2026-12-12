@@ -523,6 +523,15 @@ private:
     BOOST_SERIALIZATION_SPLIT_MEMBER()
 };
 
+// A copy of a node serialization with knob values snapshotted at the time of the call, unlike a
+// NodeSerialization built from a live node, whose KnobSerialization still refers to the live knobs and
+// would read their values when they are later written or restored (Load presets undo, #2660). Same idea
+// as copyKnobSerializations().
+NodeSerializationPtr copyNodeSerialization(const NodeSerialization& serialization);
+
+// Detached copies of each serialization in the list (see copyNodeSerialization()).
+std::list<NodeSerializationPtr> copyNodeSerializations(const std::list<NodeSerializationPtr>& serializations);
+
 NATRON_NAMESPACE_EXIT
 
 BOOST_CLASS_VERSION(NATRON_NAMESPACE::NodeSerialization, NODE_SERIALIZATION_CURRENT_VERSION)
