@@ -47,6 +47,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -299,6 +300,59 @@ TEST(NodePresets, ScriptMadeRotoRestoredFromProject)
     checkPython("assert " + roto + "." + loaded->getFullyQualifiedName() + ".getScriptName() == '" + shapeName + "'\n");
 
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// A PyPlug script makes shapes; the instance deletes them all (layers empty). The project must still
+// save an empty Roto context so reload clears the script-made shapes again (#2540).
+TEST(NodePresets, EmptyRotoInsidePyPlugClearsOnReload)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO }, "openfx-misc") ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs groupArgs( PLUGINID_NATRON_GROUP, app->getProject() );
+    NodePtr groupNode = app->createNode(groupArgs);
+    ASSERT_TRUE( bool(groupNode) );
+    groupNode->setPluginPythonModule("FakePyPlug.py");
+    groupNode->setPyPlugEdited(false); // isPyPlug()
+    ASSERT_TRUE( groupNode->isPyPlug() );
+    NodeGroup* group = groupNode->isEffectGroup();
+    ASSERT_TRUE(group);
+    NodeGroupPtr sharedGroup = std::dynamic_pointer_cast<NodeGroup>( group->shared_from_this() );
+    ASSERT_TRUE( bool(sharedGroup) );
+
+    CreateNodeArgs rotoArgs( PLUGINID_NATRON_ROTO, sharedGroup );
+    NodePtr node = app->createNode(rotoArgs);
+    ASSERT_TRUE( bool(node) );
+    RotoContextPtr context = node->getRotoContext();
+    ASSERT_TRUE( bool(context) );
+
+    BezierPtr shape = context->makeBezier(0., 0., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(shape) );
+    ASSERT_FALSE( context->isEmpty() );
+
+    // Delete every layer (including the base layer): the Roto context is empty
+    std::list<RotoLayerPtr> layers = context->getLayers();
+    while ( !layers.empty() ) {
+        context->removeItem( layers.back() );
+        layers = context->getLayers();
+    }
+    ASSERT_TRUE( context->isEmpty() );
+
+    NodeSerializationPtr saved = std::make_shared<NodeSerialization>(node);
+    ASSERT_TRUE( saved->hasRotoContext() );
+
+    // The PyPlug script runs again and recreates a shape
+    context->getOrCreateBaseLayer();
+    BezierPtr again = context->makeBezier(1., 1., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(again) );
+    ASSERT_EQ( 1u, shapeNames(context).size() );
+
+    // Project restore must clear the script-made shape
+    node->loadKnobs(*saved);
+    EXPECT_TRUE( shapeNames(context).empty() );
+
+    groupNode->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
 // Undo of Load presets must restore parameter values (#2660). A NodeSerialization built from the live

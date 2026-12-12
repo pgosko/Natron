@@ -191,9 +191,34 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         }
 
         RotoContextPtr roto = n->getRotoContext();
-        if ( roto && !roto->isEmpty() ) {
+        // Always save a non-empty Roto. Also save an empty one when this node was made by a
+        // PyPlug script: on reload the script recreates the shapes, and loadKnobs() must clear
+        // them (#2540). Do not save empty Rotos for ordinary nodes (keeps .ntp files unchanged).
+        bool insidePyPlug = false;
+        for (NodeCollectionPtr collection = n->getGroup(); collection; ) {
+            NodeGroup* isGroup = dynamic_cast<NodeGroup*>( collection.get() );
+            if (!isGroup) {
+                break;
+            }
+            NodePtr groupNode = isGroup->getNode();
+            if (!groupNode) {
+                break;
+            }
+            if ( groupNode->isPyPlug() ) {
+                insidePyPlug = true;
+                break;
+            }
+            collection = groupNode->getGroup();
+        }
+        if ( roto && ( !roto->isEmpty() || insidePyPlug ) ) {
             _hasRotoContext = true;
-            roto->save(&_rotoContext);
+            if ( !roto->isEmpty() ) {
+                roto->save(&_rotoContext);
+            } else {
+                // layers were cleared: recreate a base layer so save() can write an empty tree
+                roto->getOrCreateBaseLayer();
+                roto->save(&_rotoContext);
+            }
         } else {
             _hasRotoContext = false;
         }
