@@ -13,10 +13,11 @@ section such as:
     - Python: `Effect.foo()` does bar. #1234
 
 or with "none" when the PR needs no entry. The lines are grouped under
-headings ("Heading:" lines or "#### Heading" sub-headings) that name the
-"### Heading" sections of the topmost version of CHANGELOG.md (for 2.6.0:
-New features, Known issues, Changes, Plugins), compared without regard to
-case.
+headings ("Heading:" / "**Heading**" lines, or "###"/"#### Heading"
+sub-headings; "*" or "-" bullets) that name the "### Heading" sections of
+the topmost version of CHANGELOG.md (for 2.6.0: New features, Known issues,
+Changes, Plugins), compared without regard to case. Aliases Fixes / Bug
+fixes / Behaviour changes map to Changes, and Added to New features.
 
 The script finds the PRs merged into the base branch since the last
 collection, in merge order, with one paginated `gh pr list` query per
@@ -91,18 +92,33 @@ PLUGINS_HEADING = 'Plugins'
 INTERNAL_LABELS = ('commercial', 'dependencies')
 
 _SECTION_RE = re.compile(r'^###\s+CHANGELOG\s*:?\s*$', re.IGNORECASE)
-_END_RE = re.compile(r'^(#{1,3}\s|</?details\b|(?:-{3,}|\*{3,}|_{3,})\s*$)',
+# End only on level-1/2 headings: level-3 under ### CHANGELOG is a sub-heading (#2674).
+_END_RE = re.compile(r'^(#{1,2}\s|</?details\b|(?:-{3,}|\*{3,}|_{3,})\s*$)',
                      re.IGNORECASE)
-_SUBHEADING_RE = re.compile(r'^#{4,6}\s+(?P<name>.+?)\s*#*$')
+_SUBHEADING_RE = re.compile(r'^#{3,6}\s+(?P<name>.+?)\s*#*$')
 _COLON_HEADING_RE = re.compile(r'^(?:\*\*)?(?P<name>[^-*\s][^:]*?):(?:\*\*)?$')
+# Bold heading without a colon: **Changes** (#2674).
+_BOLD_HEADING_RE = re.compile(r'^\*\*(?P<name>[^*]+?)\*\*\s*$')
 _NONE_RE = re.compile(r'^(?:-\s+)?none\.?$', re.IGNORECASE)
 _FENCE_RE = re.compile(r'^\s*(```|~~~)')
 # The line that ends every PR description, after its CHANGELOG section
 # (guidelines.rst, "Commits"): not a CHANGELOG line.
 _ASSISTED_BY_RE = re.compile(r'^Assisted-by:\s*\S', re.IGNORECASE)
 _COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
-# A bare "#123", not preceded by a repository name as in "openfx-io#343".
-_BARE_REF_RE = re.compile(r'(?<![\w/.-])#(\d+)\b')
+# A bare "#123", not preceded by a repository name as in "openfx-io#343", and not
+# the digits of an HTML character reference (&amp;#40; or &#40;) (#2674).
+_BARE_REF_RE = re.compile(r'(?<![\w/.-])(?<!amp;)(?<!&)#(\d+)\b')
+# "openfx-io #194" / "Natron #12" already names the repository (#2674).
+_REPO_SPACED_REF_RE = re.compile(
+    r'\b((?:openfx-[\w-]+|Natron))\s+#(\d+)\b')
+# Guide aliases and common plug-in PR headings → CHANGELOG.md section names (#2674).
+_HEADING_ALIASES = {
+    'fixes': 'Changes',
+    'bug fixes': 'Changes',
+    'behaviour changes': 'Changes',
+    'behavior changes': 'Changes',
+    'added': 'New features',
+}
 
 
 @dataclasses.dataclass
@@ -149,6 +165,13 @@ def reference_prefix(repo: str) -> str:
     return '' if repo == MAIN_REPO else repo.split('/')[-1]
 
 
+def normalize_heading(name: Optional[str]) -> Optional[str]:
+    """Maps common PR sub-heading aliases to CHANGELOG.md section names."""
+    if name is None:
+        return None
+    return _HEADING_ALIASES.get(name.casefold(), name)
+
+
 def _strip_code_and_comments(body: str) -> List[str]:
     """Returns the lines of body, with HTML comments and fenced code blanked."""
     body = _COMMENT_RE.sub('', body.replace('\r\n', '\n'))
@@ -167,9 +190,10 @@ def parse_changelog_section(body: str) -> ParsedSection:
     """Parses the "### CHANGELOG" section of a PR description.
 
     The last such heading outside fenced code blocks and HTML comments is
-    used. The section ends at the next heading of level 1 to 3, a
+    used. The section ends at the next heading of level 1 or 2, a
     <details> tag, a horizontal rule, or the end of the description; the
-    "Assisted-by:" lines at its end are not part of it.
+    "Assisted-by:" lines at its end are not part of it. Level-3 headings,
+    bold headings, and "*" bullets are accepted (#2674).
 
     Args:
         body: The PR description (Markdown).
@@ -205,15 +229,21 @@ def parse_changelog_section(body: str) -> ParsedSection:
         elif raw[:1] in (' ', '\t') and in_entry:
             # An indented continuation (or sub-bullet) of the previous line.
             section.entries[-1].text += ' ' + line
-        elif line.startswith('- '):
+        elif line.startswith(('- ', '* ')):
             section.entries.append(Entry(heading, '- ' + line[2:].strip()))
             in_entry = True
         else:
             in_entry = False
             match = (_SUBHEADING_RE.match(line) or
-                     _COLON_HEADING_RE.match(line))
+                     _COLON_HEADING_RE.match(line) or
+                     _BOLD_HEADING_RE.match(line))
             if match:
-                heading = match.group('name').strip('* ').rstrip(':').strip()
+                name = match.group('name').strip('* ').rstrip(':').strip()
+                if _SECTION_RE.match(f'### {name}'):
+                    # Another ### CHANGELOG inside the section: ignore as text.
+                    section.unparsed.append(line)
+                else:
+                    heading = normalize_heading(name)
             else:
                 section.unparsed.append(line)
     return section
@@ -225,7 +255,9 @@ def with_reference(text: str, repo: str, number: int) -> str:
     For Natron, a line with a bare "#NNN" keeps it. For another repository
     (e.g. NatronGitHub/openfx-io), a bare "#NNN" is an issue of that
     repository and becomes "openfx-io#NNN"; a line without any
-    "openfx-io#NNN" then gets " (openfx-io#<number>)" appended.
+    "openfx-io#NNN" then gets " (openfx-io#<number>)" appended. A reference
+    that already names a repository ("openfx-io #194" or "openfx-io#194")
+    is left alone; "#N" inside an HTML entity is not a reference (#2674).
 
     Args:
         text: A CHANGELOG line.
@@ -236,6 +268,8 @@ def with_reference(text: str, repo: str, number: int) -> str:
         The line, with a reference.
     """
     prefix = reference_prefix(repo)
+    # Normalize "openfx-io #194" / "Natron #12" to "openfx-io#194" / "Natron#12".
+    text = _REPO_SPACED_REF_RE.sub(r'\1#\2', text)
     if not prefix:
         return text if _BARE_REF_RE.search(text) else f'{text} #{number}'
     text = _BARE_REF_RE.sub(lambda m: f'{prefix}#{m.group(1)}', text)

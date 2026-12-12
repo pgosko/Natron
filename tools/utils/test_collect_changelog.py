@@ -57,9 +57,23 @@ class ParseTest(unittest.TestCase):
             [(e.heading, e.text) for e in section.entries],
             [('New features', '- Python: `Effect.foo()` does bar.'),
              ('Release notes',
-              '- A heading that CHANGELOG.md does not have.')])
-        self.assertEqual(section.unparsed,
-                         ['* a bullet with the wrong marker'])
+              '- A heading that CHANGELOG.md does not have.'),
+             ('Release notes', '- a bullet with the wrong marker')])
+        self.assertEqual(section.unparsed, [])
+
+    def test_level3_aliases_star_bullets_and_bold(self):
+        # ### Fixes / **Changes** / Added / * bullets (#2674)
+        body = ('### CHANGELOG\n### Fixes\n* Viewer: a fix.\n'
+                '**Changes**\n- Node graph: another.\n'
+                '### Added\n- Python: a feature.\n'
+                '## Next section\n- Not in CHANGELOG.\n')
+        section = cc.parse_changelog_section(body)
+        self.assertEqual(
+            [(e.heading, e.text) for e in section.entries],
+            [('Changes', '- Viewer: a fix.'),
+             ('Changes', '- Node graph: another.'),
+             ('New features', '- Python: a feature.')])
+        self.assertEqual(section.unparsed, [])
 
     def test_none(self):
         section = cc.parse_changelog_section(_read('pr_none.md'))
@@ -146,6 +160,21 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(cc.with_reference('- A, Natron#1500.', repo, 7),
                          '- A, Natron#1500. (openfx-io#7)')
 
+    def test_spaced_repo_ref_and_html_entity(self):
+        # openfx-arena must not rewrite "openfx-io #194" to openfx-arena#194 (#2674).
+        arena = 'NatronGitHub/openfx-arena'
+        self.assertEqual(
+            cc.with_reference('- See openfx-io #194.', arena, 50),
+            '- See openfx-io#194. (openfx-arena#50)')
+        # &#40; / &amp;#40; are not issue references (#2674).
+        gmic = 'NatronGitHub/openfx-gmic'
+        self.assertEqual(
+            cc.with_reference('- Text with &amp;#40; paren.', gmic, 9),
+            '- Text with &amp;#40; paren. (openfx-gmic#9)')
+        self.assertEqual(
+            cc.with_reference('- Text with &#40; paren.', gmic, 9),
+            '- Text with &#40; paren. (openfx-gmic#9)')
+
 
 class InsertTest(unittest.TestCase):
 
@@ -163,10 +192,12 @@ class InsertTest(unittest.TestCase):
         self.assertEqual(
             [(p.pr, p.message) for p in problems],
             [('#1803', 'no "### CHANGELOG" section'),
-             ('#1810', 'line not parsed: * a bullet with the wrong marker'),
              ('#1810', 'heading "Release notes" is not a section of the '
               'topmost version of CHANGELOG.md: - A heading that '
-              'CHANGELOG.md does not have. #1810')])
+              'CHANGELOG.md does not have. #1810'),
+             ('#1810', 'heading "Release notes" is not a section of the '
+              'topmost version of CHANGELOG.md: - a bullet with the wrong '
+              'marker #1810')])
 
     def test_internal_label_and_none_drop_lines(self):
         body = '### CHANGELOG\nChanges:\n- Preferences: z.\n'
