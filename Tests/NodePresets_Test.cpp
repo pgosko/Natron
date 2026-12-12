@@ -300,3 +300,52 @@ TEST(NodePresets, ScriptMadeRotoRestoredFromProject)
 
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
+
+// Undo of Load presets must restore parameter values (#2660). A NodeSerialization built from the live
+// node still refers to its knobs: after the preset is applied, restoring from that serialization would
+// read the new values. copyNodeSerialization() snapshots them.
+TEST(NodePresets, UndoRestoresKnobValues)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( PLUGINID_OFX_BLURCIMG, app->getProject() );
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("size") );
+    ASSERT_TRUE( bool(size) );
+    ASSERT_GE( size->getDimension(), 1 );
+
+    // Values different from the default so NodeSerialization saves the knob
+    const double beforeValue = 3.;
+    const double afterValue = 9.;
+    size->setValue(beforeValue, ViewSpec::all(), 0);
+    if (size->getDimension() > 1) {
+        size->setValue(beforeValue, ViewSpec::all(), 1);
+    }
+    EXPECT_DOUBLE_EQ( beforeValue, size->getValue(0) );
+    NodeSerializationPtr liveBefore = std::make_shared<NodeSerialization>(node);
+    NodeSerializationPtr before = copyNodeSerialization(*liveBefore);
+    ASSERT_TRUE( bool(before) );
+    EXPECT_TRUE( before->hasKnob("size") );
+
+    size->setValue(afterValue, ViewSpec::all(), 0);
+    if (size->getDimension() > 1) {
+        size->setValue(afterValue, ViewSpec::all(), 1);
+    }
+    EXPECT_DOUBLE_EQ( afterValue, size->getValue(0) );
+
+    // Without a detached copy, loadKnobs leaves the value at afterValue (the live knobs).
+    node->loadKnobs(*liveBefore, true);
+    EXPECT_DOUBLE_EQ( afterValue, size->getValue(0) );
+
+    size->setValue(afterValue, ViewSpec::all(), 0);
+    if (size->getDimension() > 1) {
+        size->setValue(afterValue, ViewSpec::all(), 1);
+    }
+    node->loadKnobs(*before, true);
+    EXPECT_DOUBLE_EQ( beforeValue, size->getValue(0) );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}

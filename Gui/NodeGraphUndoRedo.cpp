@@ -1191,8 +1191,12 @@ LoadNodePresetsCommand::redo()
     MultiInstancePanelPtr panel = node->getMultiInstancePanel();
 
     if (!_firstRedoCalled) {
-        ///Serialize the current state of the node
-        node->serializeInternal(_oldSerialization);
+        ///Serialize the current state of the node. Detach it from the live knobs (#2660): a
+        ///NodeSerialization built from the node still refers to them, so undo would restore the
+        ///values after the preset was applied instead of the values taken here.
+        std::list<NodeSerializationPtr> liveState;
+        node->serializeInternal(liveState);
+        _oldSerialization = copyNodeSerializations(liveState);
 
         if (panel) {
             const std::list<std::pair<NodeWPtr, bool> >& children = panel->getInstances();
