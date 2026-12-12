@@ -529,8 +529,9 @@ Gui::keyPressEvent(QKeyEvent* e)
             }
         }
     } else if ( (key == Qt::Key_V) && modCASIsControl(e) ) {
-        // CTRL +V should have been caught by the Nodegraph if it contained a valid Natron graph.
-        // We still try to check if it is a readable Python script
+        // CTRL+V should have been caught by the Nodegraph if it contained a valid Natron graph.
+        // Do not run arbitrary clipboard text as Python here (#2784): only the Script Editor runs scripts.
+        // A paste that is a file path still opens that file; anything else is ignored.
         QClipboard* clipboard = QApplication::clipboard();
         const QMimeData* mimedata = clipboard->mimeData();
         if ( mimedata->hasFormat( QLatin1String("text/plain") ) ) {
@@ -540,14 +541,6 @@ Gui::keyPressEvent(QKeyEvent* e)
                 QList<QUrl> urls;
                 urls.push_back( QUrl::fromLocalFile(str) );
                 handleOpenFilesFromUrls( urls, GuiTest::cursorPos() );
-            } else {
-                std::string error, output;
-                if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(str.toStdString(), &error, &output) ) {
-                    _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( error.c_str() ) );
-                    ensureScriptEditorVisible();
-                } else if ( !output.empty() ) {
-                    _imp->_scriptEditor->appendToScriptEditor( QString::fromUtf8( output.c_str() ) );
-                }
             }
         } else if ( mimedata->hasUrls() ) {
             QList<QUrl> urls = mimedata->urls();
